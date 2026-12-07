@@ -499,8 +499,12 @@ impl Node {
         for (meta, parts) in files.iter().zip(safe) {
             let (name, dirs) = parts.split_last().context("empty path")?;
             let dir = paths::prepare_dir(&root, dirs)?;
-            let part = Part(dir.join(format!(".pairsend-{}.part", hex::encode(rand::random::<[u8; 8]>()))));
-            let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&part.0).await?;
+            let temp = dir.join(format!(".pairsend-{}.part", hex::encode(rand::random::<[u8; 8]>())));
+            // Created without awaiting: a cancel in between would run the clean-up
+            // first and leave the file behind.
+            let created = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+            let part = Part(temp);
+            let mut file = tokio::fs::File::from_std(created);
             let mut hash = Sha256::new();
             let mut left = meta.size;
             while left > 0 {
