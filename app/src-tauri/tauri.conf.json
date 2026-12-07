@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PairSend",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "io.github.gserim.pairsend",
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
     "windows": [{ "title": "PairSend", "width": 880, "height": 720, "minWidth": 360, "minHeight": 520 }],
-    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost" }
+    "security": { "csp": "default-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost" }
   },
   "bundle": {
     "active": true,
