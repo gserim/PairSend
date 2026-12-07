@@ -1,57 +1,63 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Aktar</title>
+  <title>PairSend</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
     <div>
-      <h1>Aktar</h1>
-      <p class="muted">Bu cihaz: <b id="name"></b></p>
+      <h1>PairSend</h1>
+      <p class="muted"><span data-t="thisDevice"></span> <b id="name"></b></p>
     </div>
-    <label class="switch"><input type="checkbox" id="visible" checked> Ağda görünür</label>
+    <div class="row">
+      <label class="switch"><input type="checkbox" id="visible" checked> <span data-t="visible"></span></label>
+      <select id="lang">
+        <option value="en">English</option>
+        <option value="tr">Türkçe</option>
+      </select>
+    </div>
   </header>
 
   <main>
     <section>
       <div class="head">
-        <h2>Gönderilecekler</h2>
-        <button id="clear" class="link" hidden>Temizle</button>
+        <h2 data-t="toSend"></h2>
+        <button id="clear" class="link" data-t="clear" hidden></button>
       </div>
       <ul id="selected"></ul>
-      <p id="drop" class="muted">Dosya veya klasörleri pencereye sürükleyin.</p>
+      <p id="drop" class="muted" data-t="drop"></p>
       <div class="row">
-        <button id="addFiles">Dosya ekle</button>
-        <button id="addFolder">Klasör ekle</button>
+        <button id="addFiles" data-t="addFiles"></button>
+        <button id="addFolder" data-t="addFolder"></button>
       </div>
     </section>
 
     <section>
-      <div class="head"><h2>Cihazlar</h2></div>
+      <div class="head"><h2 data-t="devices"></h2></div>
       <ul id="peers"></ul>
-      <p id="nopeers" class="muted">Aranıyor… Diğer cihazda Aktar açık ve aynı ağda olmalı.</p>
+      <p id="nopeers" class="muted" data-t="searching"></p>
       <details>
-        <summary>Cihaz görünmüyor mu?</summary>
-        <p class="muted">Diğer cihazın adresini yazın. Bu cihazın adresi: <b id="myaddr"></b></p>
+        <summary data-t="notShowing"></summary>
+        <p class="muted"><span data-t="typeAddress"></span> <b id="myaddr"></b></p>
         <form id="manual" class="row">
           <input id="address" placeholder="192.168.1.20" autocomplete="off">
-          <button>Eşleştir</button>
+          <button data-t="pair"></button>
         </form>
       </details>
     </section>
 
     <section id="transfersBox" hidden>
-      <div class="head"><h2>Aktarımlar</h2></div>
+      <div class="head"><h2 data-t="transfers"></h2></div>
       <ul id="transfers"></ul>
     </section>
   </main>
 
   <footer>
-    <span class="muted">Kimlik: <code id="fp"></code></span>
-    <button id="openFolder" class="link">Gelen dosyalar klasörünü aç</button>
+    <span class="muted"><span data-t="identity"></span> <code id="fp"></code></span>
+    <button id="openFolder" class="link" data-t="openFolder"></button>
   </footer>
 
   <div id="toast" role="status" hidden></div>
@@ -62,11 +68,12 @@
     <div id="pCode" class="code"></div>
     <ul id="pFiles"></ul>
     <div class="row end">
-      <button id="pNo">Reddet</button>
+      <button id="pNo" data-t="decline"></button>
       <button id="pYes" class="primary"></button>
     </div>
   </dialog>
 
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

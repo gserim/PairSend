@@ -18,7 +18,7 @@ pub struct TrustStore {
 impl TrustStore {
     pub fn load(path: PathBuf) -> Result<Self> {
         let map = if path.exists() {
-            serde_json::from_slice(&std::fs::read(&path)?).context("trusted.json bozuk")?
+            serde_json::from_slice(&std::fs::read(&path)?).context("trusted.json is corrupted")?
         } else {
             BTreeMap::new()
         };

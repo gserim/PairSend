@@ -1,6 +1,11 @@
-# Güvenlik açığı bildirimi
+# Reporting a vulnerability
 
-Bir açık bulduysanız lütfen herkese açık bir issue **açmayın**. Bu deponun
-**Security → Report a vulnerability** bölümünden özel olarak bildirin.
+Please **do not** open a public issue. Report it privately through this repository's
+**Security → Report a vulnerability** page.
 
-Bilinen sınırlar: [docs/GUVENLIK.md](docs/GUVENLIK.md)
+Known limits: [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md)
+
+---
+
+Açık bulduysanız herkese açık issue açmayın; **Security → Report a vulnerability**
+bölümünden özel olarak bildirin. Bilinen sınırlar: [docs/GUVENLIK.md](docs/GUVENLIK.md)

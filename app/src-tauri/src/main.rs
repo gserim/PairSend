@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    aktar_app_lib::run()
+    pairsend_app_lib::run()
 }

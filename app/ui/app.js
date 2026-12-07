@@ -15,7 +15,7 @@ function size(bytes) {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
-  return `${bytes.toLocaleString("tr-TR", { maximumFractionDigits: i ? 1 : 0 })} ${units[i]}`;
+  return `${bytes.toLocaleString(lang === "tr" ? "tr-TR" : "en-US", { maximumFractionDigits: i ? 1 : 0 })} ${units[i]}`;
 }
 
 let toastTimer;
@@ -28,7 +28,7 @@ function toast(text) {
 
 async function call(command, args) {
   try { await invoke(command, args); }
-  catch (e) { toast(String(e)); }
+  catch (e) { toast(errorText(e)); }
   refresh();
 }
 
@@ -43,30 +43,30 @@ async function refresh() {
   $("name").textContent = s.name;
   $("fp").textContent = s.fingerprint.slice(0, 16);
   $("visible").checked = s.visible;
-  $("myaddr").textContent = s.ips.map((ip) => (s.port === 53530 ? ip : `${ip}:${s.port}`)).join(", ") || "ağ yok";
+  $("myaddr").textContent = s.ips.map((ip) => (s.port === 53530 ? ip : `${ip}:${s.port}`)).join(", ") || t("noNetwork");
 
   $("selected").replaceChildren(...s.selected.map((f, index) =>
     el("li", { className: "item" },
       el("span", { className: "grow", textContent: f.dir ? `📁 ${f.name}` : f.name }),
-      el("span", { className: "muted", textContent: f.dir ? "klasör" : size(f.size) }),
-      el("button", { className: "link", textContent: "Çıkar", onclick: () => call("remove_selected", { index }) }))));
+      el("span", { className: "muted", textContent: f.dir ? t("folder") : size(f.size) }),
+      el("button", { className: "link", textContent: t("remove"), onclick: () => call("remove_selected", { index }) }))));
   $("clear").hidden = $("selected").children.length === 0;
   $("drop").hidden = s.selected.length > 0;
 
   $("nopeers").hidden = s.peers.length > 0;
   $("peers").replaceChildren(...s.peers.map((p) => {
     const reachable = p.online || p.manual;
-    const status = p.paired ? (p.online ? "Eşleşmiş · çevrimiçi" : p.manual ? "Eşleşmiş · elle eklenen adres" : "Eşleşmiş · görünmüyor")
-      : `Eşleşmemiş · kimlik ${p.fingerprint.slice(0, 8)}`;
+    const status = p.paired ? t(p.online ? "pairedOnline" : p.manual ? "pairedManual" : "pairedOffline")
+      : t("unpaired", { id: p.fingerprint.slice(0, 8) });
     const args = { fingerprint: p.fingerprint };
     const row = el("li", { className: "item" },
       el("span", { className: "grow" }, el("b", { textContent: p.name }), el("div", { className: "muted", textContent: status })));
     if (p.paired) {
       row.append(
-        el("button", { className: "link", textContent: "Eşleşmeyi kaldır", onclick: () => call("unpair", args) }),
-        el("button", { className: "primary", textContent: "Gönder", disabled: !reachable || !s.selected.length, onclick: () => call("send", args) }));
+        el("button", { className: "link", textContent: t("unpair"), onclick: () => call("unpair", args) }),
+        el("button", { className: "primary", textContent: t("send"), disabled: !reachable || !s.selected.length, onclick: () => call("send", args) }));
     } else {
-      row.append(el("button", { textContent: "Eşleştir", onclick: () => call("pair", args) }));
+      row.append(el("button", { textContent: t("pair"), onclick: () => call("pair", args) }));
     }
     return row;
   }));
@@ -81,14 +81,14 @@ function showNext() {
   current = queue.shift();
   const e = current;
   const pairing = e.type === "pair";
-  $("pTitle").textContent = pairing ? "Eşleştirme" : "Gelen dosyalar";
+  $("pTitle").textContent = t(pairing ? "pairTitle" : "offerTitle");
   $("pText").textContent = pairing
-    ? `"${e.name}" ile eşleşiliyor. Diğer ekranda da AYNI kod görünüyorsa onaylayın. Kod farklıysa reddedin.`
-    : `"${e.from}" ${e.count} dosya gönderiyor (${size(e.total)}).`;
+    ? t("pairText", { name: e.name })
+    : t("offerText", { from: e.from, count: e.count, total: size(e.total) });
   $("pCode").textContent = pairing ? e.code : "";
   $("pFiles").replaceChildren(...(pairing ? [] : e.files.map((f) => el("li", { textContent: `${f.path} — ${size(f.size)}` }))));
-  if (!pairing && e.count > e.files.length) $("pFiles").append(el("li", { textContent: `… ve ${e.count - e.files.length} dosya daha` }));
-  $("pYes").textContent = pairing ? "Kodlar aynı" : "Kabul et";
+  if (!pairing && e.count > e.files.length) $("pFiles").append(el("li", { textContent: t("more", { n: e.count - e.files.length }) }));
+  $("pYes").textContent = t(pairing ? "codesMatch" : "accept");
   $("pNo").disabled = $("pYes").disabled = false;
   $("prompt").showModal();
   // Yanlışlıkla Enter'a basmak onaylamasın.
@@ -117,40 +117,51 @@ function dismiss(match) {
 // ── Aktarım satırları ──
 const rows = new Map();
 
-function transferRow(e) {
+// Her satır son olayını saklar; böylece dil değişince yeniden yazılabilir.
+function paintRow(row) {
+  const e = row.event;
+  const finished = e.type === "finished";
+  row.title.textContent = `${t(e.incoming ? "incoming" : "outgoing")} · ${e.peer}`;
+  row.stop.textContent = t("cancel");
+  row.stop.hidden = row.bar.hidden = finished;
+  row.info.className = !finished ? "muted" : e.error ? "bad" : "ok";
+  if (finished) {
+    row.info.textContent = e.error ? t("failed", { error: errorText(e.error) }) : t("done", { files: e.files });
+  } else {
+    row.bar.value = e.total ? e.done / e.total : 1;
+    row.info.textContent = e.file === "" ? t("waitingAccept") : `${size(e.done)} / ${size(e.total)} · ${e.file}`;
+  }
+}
+
+function updateRow(e) {
   let row = rows.get(e.id);
   if (!row) {
     row = {
-      title: el("b", { textContent: `${e.incoming ? "↓ Gelen" : "↑ Giden"} · ${e.peer}` }),
-      info: el("div", { className: "muted", textContent: "Bekleniyor…" }),
+      title: el("b"),
+      info: el("div"),
       bar: el("progress", { max: 1, value: 0 }),
-      stop: el("button", { className: "link", textContent: "İptal", onclick: () => call("cancel", { id: e.id }) }),
+      stop: el("button", { className: "link", onclick: () => call("cancel", { id: e.id }) }),
     };
     $("transfers").prepend(el("li", { className: "item" }, el("span", { className: "grow" }, row.title, row.info), row.stop, row.bar));
     $("transfersBox").hidden = false;
     rows.set(e.id, row);
   }
-  return row;
+  row.event = e;
+  paintRow(row);
 }
 
-listen("aktar", ({ payload: e }) => {
+listen("pairsend", ({ payload: e }) => {
   if (e.type === "pair" || e.type === "offer") {
     queue.push(e);
     showNext();
   } else if (e.type === "pairEnded") {
     dismiss((p) => p.type === "pair" && p.fingerprint === e.fingerprint);
-    toast(e.error ? `Eşleşme olmadı: ${e.error}` : `"${e.name}" ile eşleşildi`);
+    toast(e.error ? t("pairFailed", { error: errorText(e.error) }) : t("pairedWith", { name: e.name }));
   } else if (e.type === "progress") {
-    const row = transferRow(e);
-    row.bar.value = e.total ? e.done / e.total : 1;
-    row.info.textContent = `${size(e.done)} / ${size(e.total)} · ${e.file}`;
+    updateRow(e);
   } else if (e.type === "finished") {
     dismiss((p) => p.type === "offer" && p.id === e.id);
-    const row = transferRow(e);
-    row.stop.hidden = true;
-    row.bar.hidden = true;
-    row.info.className = e.error ? "bad" : "ok";
-    row.info.textContent = e.error ? `Olmadı: ${e.error}` : `Tamamlandı · ${e.files} dosya doğrulandı`;
+    updateRow(e);
   }
   refresh();
 });
@@ -165,5 +176,13 @@ $("manual").onsubmit = (ev) => {
   call("pair_address", { address: $("address").value });
 };
 
+$("lang").onchange = (ev) => {
+  setLanguage(ev.target.value);
+  rows.forEach(paintRow);
+  last = "";
+  refresh();
+};
+
+setLanguage(lang);
 refresh();
 setInterval(refresh, 1500);

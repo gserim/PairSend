@@ -1,4 +1,4 @@
-use aktar_core::{
+use pairsend_core::{
     collect_items,
     identity::Identity,
     node::Config,
@@ -181,7 +181,7 @@ async fn reddedilen_teklif_hicbir_sey_yazmaz() {
     std::fs::write(&src, b"x").unwrap();
     a.node.start_send(b.node.fingerprint().into(), b.addr(), collect_items(&[src]).unwrap());
     b.offer(false).await;
-    assert!(a.finished().await.unwrap().contains("reddetti"));
+    assert!(a.finished().await.unwrap().contains("declined"));
     assert!(tree(&b.inbox()).is_empty());
 }
 
@@ -192,7 +192,7 @@ async fn eslesmemis_cihaz_dosya_gonderemez() {
     let src = a.dir.path().join("x.txt");
     std::fs::write(&src, b"x").unwrap();
     a.node.start_send(b.node.fingerprint().into(), b.addr(), collect_items(&[src]).unwrap());
-    assert!(a.finished().await.unwrap().contains("eşleşmemiş"));
+    assert!(a.finished().await.unwrap().contains("not paired"));
     assert!(tree(&b.inbox()).is_empty());
 }
 
@@ -203,7 +203,7 @@ async fn baska_cihaz_kiliginda_saldirgan_dosyayi_alamaz() {
     let src = a.dir.path().join("gizli.txt");
     std::fs::write(&src, b"gizli").unwrap();
     a.node.start_send(b.node.fingerprint().into(), evil.addr(), collect_items(&[src]).unwrap());
-    assert!(a.finished().await.unwrap().contains("güvenli bağlantı kurulamadı"));
+    assert!(a.finished().await.unwrap().contains("could not connect securely"));
     assert!(tree(&evil.inbox()).is_empty());
 }
 
@@ -214,7 +214,7 @@ async fn raw(victim: &Dev, files: Vec<FileMeta>) -> (tokio_rustls::client::TlsSt
     victim.node.trust.add(&id.fingerprint, "kötü").unwrap();
     let tcp = TcpStream::connect(victim.addr()[0]).await.unwrap();
     let cfg = tls::client_config(&id, None).unwrap();
-    let name = rustls::pki_types::ServerName::try_from("aktar").unwrap();
+    let name = rustls::pki_types::ServerName::try_from("pairsend").unwrap();
     let mut s = tokio_rustls::TlsConnector::from(cfg).connect(name, tcp).await.unwrap();
     wire::write(&mut s, &Msg::Hello { version: wire::VERSION, name: "kötü".into(), intent: Intent::Send }).await.unwrap();
     assert!(matches!(wire::read(&mut s, wire::SMALL).await.unwrap(), Msg::Ready));
@@ -244,7 +244,7 @@ async fn bozuk_icerik_kaydedilmez() {
     assert!(matches!(wire::read(&mut s, wire::SMALL).await.unwrap(), Msg::Accept));
     s.write_all(b"abc").await.unwrap();
     wire::write(&mut s, &Msg::FileEnd { sha256: hex::encode(Sha256::digest(b"abd")) }).await.unwrap();
-    assert!(b.finished().await.unwrap().contains("bütünlük"));
+    assert!(b.finished().await.unwrap().contains("integrity"));
     assert!(tree(&b.inbox()).is_empty());
 }
 
@@ -272,7 +272,7 @@ async fn alici_iptal_edebilir() {
     s.flush().await.unwrap();
     assert!(matches!(b.next().await, Event::Progress { .. }));
     b.node.cancel(id);
-    assert!(b.finished().await.unwrap().contains("iptal"));
+    assert!(b.finished().await.unwrap().contains("cancelled"));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(tree(&b.inbox()).is_empty());
 }
@@ -297,7 +297,7 @@ async fn gorunmez_cihaz_eslesme_istegini_reddeder() {
     let (a, b) = (Dev::new("A").await, Dev::new("B").await);
     b.node.set_visible(false);
     let err = a.node.pair(&b.addr()).await.unwrap_err();
-    assert!(err.to_string().contains("kapalı"));
+    assert!(err.to_string().contains("not accepting"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -312,5 +312,5 @@ async fn reddedilen_eslesme_hemen_tekrar_denenemez() {
     assert!(matches!(b.next().await, Event::PairEnded { .. }));
     tokio::time::sleep(Duration::from_millis(100)).await;
     let err = a.node.pair(&b.addr()).await.unwrap_err();
-    assert!(err.to_string().contains("birazdan"), "{err}");
+    assert!(err.to_string().contains("try again"), "{err}");
 }

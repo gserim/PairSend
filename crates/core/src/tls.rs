@@ -63,7 +63,7 @@ impl ServerCertVerifier for Verifier {
         _: &CertificateDer<'_>,
         _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        Err(Error::General("TLS 1.2 kapalı".into()))
+        Err(Error::General("TLS 1.2 is disabled".into()))
     }
     fn verify_tls13_signature(
         &self,
@@ -98,7 +98,7 @@ impl ClientCertVerifier for Verifier {
         _: &CertificateDer<'_>,
         _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        Err(Error::General("TLS 1.2 kapalı".into()))
+        Err(Error::General("TLS 1.2 is disabled".into()))
     }
     fn verify_tls13_signature(
         &self,

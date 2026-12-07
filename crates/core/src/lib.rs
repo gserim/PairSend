@@ -1,4 +1,4 @@
-//! Aktar çekirdeği: yerel ağda eşleştirilmiş cihazlar arasında güvenli dosya aktarımı.
+//! PairSend çekirdeği: yerel ağda eşleştirilmiş cihazlar arasında güvenli dosya aktarımı.
 //! Protokol açıklaması: docs/PROTOKOL.md
 
 pub mod discovery;

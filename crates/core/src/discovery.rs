@@ -114,7 +114,7 @@ pub(crate) async fn run(node: std::sync::Arc<crate::Node>) -> std::io::Result<()
                 }
                 if !node.visible() { continue; }
                 let msg = serde_json::to_vec(&Announce {
-                    app: "aktar1".into(),
+                    app: "pairsend1".into(),
                     name: node.name().to_string(),
                     port: node.port(),
                     fingerprint: node.fingerprint().to_string(),
@@ -134,7 +134,7 @@ pub(crate) async fn run(node: std::sync::Arc<crate::Node>) -> std::io::Result<()
                     continue;
                 };
                 let Ok(a) = serde_json::from_slice::<Announce>(&buf[..n]) else { continue };
-                if a.app != "aktar1" || a.port == 0 || a.fingerprint == node.fingerprint()
+                if a.app != "pairsend1" || a.port == 0 || a.fingerprint == node.fingerprint()
                     || a.fingerprint.len() != 64
                     || !a.fingerprint.bytes().all(|c| c.is_ascii_hexdigit())
                     || !is_local(from.ip())

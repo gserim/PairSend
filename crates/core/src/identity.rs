@@ -23,10 +23,10 @@ impl Identity {
         let path = dir.join("identity.json");
         let (cert, key) = if path.exists() {
             let (c, k): (String, String) = serde_json::from_slice(&fs::read(&path)?)
-                .context("kimlik dosyası bozuk (identity.json)")?;
+                .context("identity file is corrupted (identity.json)")?;
             (hex::decode(c)?, hex::decode(k)?)
         } else {
-            let made = rcgen::generate_simple_self_signed(vec!["aktar".to_string()])?;
+            let made = rcgen::generate_simple_self_signed(vec!["pairsend".to_string()])?;
             let cert = made.cert.der().to_vec();
             let key = made.signing_key.serialize_der();
             let json = serde_json::to_vec(&(hex::encode(&cert), hex::encode(&key)))?;

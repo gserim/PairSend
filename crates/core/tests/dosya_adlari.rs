@@ -1,4 +1,4 @@
-use aktar_core::paths::sanitize;
+use pairsend_core::paths::sanitize;
 
 #[test]
 fn normal_adlar_degismez() {

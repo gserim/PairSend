@@ -15,7 +15,7 @@ const MAX_COMPONENT_BYTES: usize = 200;
 pub fn sanitize(rel: &str) -> Result<Vec<String>> {
     let parts: Vec<&str> = rel.split('/').collect();
     if parts.len() > MAX_DEPTH {
-        bail!("klasör derinliği çok fazla");
+        bail!("folders are nested too deeply");
     }
     parts.into_iter().map(component).collect()
 }
@@ -23,7 +23,7 @@ pub fn sanitize(rel: &str) -> Result<Vec<String>> {
 fn component(c: &str) -> Result<String> {
     // Boş parça: mutlak yol ("/etc/..") ya da çift ayraç.
     if c.is_empty() || c == "." || c == ".." || c.contains('\\') || c.contains('\0') {
-        bail!("güvensiz dosya yolu: {c:?}");
+        bail!("unsafe file path: {c:?}");
     }
     let mut s: String = c
         .chars()
@@ -76,7 +76,7 @@ pub fn prepare_dir(root: &Path, dirs: &[String]) -> Result<PathBuf> {
             Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 if !fs::symlink_metadata(&p)?.is_dir() {
-                    bail!("hedef klasör değil: {}", p.display());
+                    bail!("destination is not a folder: {}", p.display());
                 }
             }
             Err(e) => return Err(e.into()),
@@ -123,5 +123,5 @@ pub fn finalize(part: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
             }
         }
     }
-    bail!("boş dosya adı bulunamadı")
+    bail!("no free file name found")
 }

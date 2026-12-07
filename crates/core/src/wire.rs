@@ -43,7 +43,7 @@ pub enum Msg {
 pub async fn write<W: AsyncWrite + Unpin>(w: &mut W, msg: &Msg) -> Result<()> {
     let body = serde_json::to_vec(msg)?;
     if body.len() > LARGE as usize {
-        bail!("mesaj çok büyük (tek seferde daha az dosya gönderin)");
+        bail!("message too large (send fewer files at once)");
     }
     w.write_all(&(body.len() as u32).to_be_bytes()).await?;
     w.write_all(&body).await?;
@@ -54,7 +54,7 @@ pub async fn write<W: AsyncWrite + Unpin>(w: &mut W, msg: &Msg) -> Result<()> {
 pub async fn read<R: AsyncRead + Unpin>(r: &mut R, limit: u32) -> Result<Msg> {
     let len = r.read_u32().await?;
     if len > limit {
-        bail!("mesaj sınırı aşıldı");
+        bail!("message limit exceeded");
     }
     let mut body = vec![0; len as usize];
     r.read_exact(&mut body).await?;

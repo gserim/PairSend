@@ -22,7 +22,7 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 ul { list-style: none; margin: 8px 0; padding: 0; }
 li.item { padding: 9px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
 li.item .grow { flex: 1; min-width: 150px; overflow-wrap: anywhere; }
-button, input { font: inherit; border-radius: 8px; border: 1px solid var(--line); padding: 7px 14px; background: var(--card); color: var(--text); }
+button, input, select { font: inherit; border-radius: 8px; border: 1px solid var(--line); padding: 7px 14px; background: var(--card); color: var(--text); }
 button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button:disabled { opacity: .45; cursor: default; }
@@ -33,6 +33,7 @@ input[id="address"] { flex: 1; min-width: 0; }
 progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .ok { color: var(--ok); } .bad { color: var(--bad); }
 .switch { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+#lang { font-size: 13px; padding: 4px 8px; }
 dialog { width: min(440px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); padding: 20px; }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 .code { font: 700 42px/1.2 ui-monospace, Consolas, monospace; text-align: center; letter-spacing: 3px; margin: 12px 0; }

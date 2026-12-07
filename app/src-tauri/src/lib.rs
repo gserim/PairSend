@@ -1,7 +1,7 @@
 //! Arayüz ile çekirdek arasındaki köprü. Dosya yolları yalnızca sistemin dosya
 //! seçicisinden veya sürükle-bırakmadan gelir; web tarafı yol belirleyemez.
 
-use aktar_core::{collect_items, node::Config, Event, Node};
+use pairsend_core::{collect_items, node::Config, Event, Node};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -135,7 +135,7 @@ async fn pair_address(app: State<'_, App>, address: String) -> Result<(), String
     let addr: SocketAddr = a
         .parse()
         .or_else(|_| format!("{a}:{PORT}").parse())
-        .map_err(|_| "Adres 192.168.1.20 biçiminde olmalı".to_string())?;
+        .map_err(|_| "Enter an address like 192.168.1.20".to_string())?;
     let fp = app.node.pair(&[addr]).await.map_err(|e| format!("{e:#}"))?;
     let mut manual = app.manual.lock().unwrap();
     manual.insert(fp, addr);
@@ -160,7 +160,7 @@ async fn pick(handle: AppHandle, app: State<'_, App>, folder: bool) -> Result<()
         #[cfg(mobile)]
         {
             drop(dialog);
-            return Err("Telefonda klasör seçimi henüz yok".into());
+            return Err("Folder selection is not available on phones yet".into());
         }
     } else {
         dialog.blocking_pick_files()
@@ -189,7 +189,7 @@ fn remove_selected(app: State<App>, index: Option<usize>) {
 async fn send(app: State<'_, App>, fingerprint: String) -> Result<(), String> {
     let roots: Vec<PathBuf> = app.selected.lock().unwrap().iter().cloned().collect();
     if roots.is_empty() {
-        return Err("Önce gönderilecek dosyaları seçin".into());
+        return Err("Select the files to send first".into());
     }
     let items = collect_items(&roots).map_err(|e| format!("{e:#}"))?;
     let addrs = app.addrs(&fingerprint);
@@ -222,15 +222,15 @@ pub fn run() {
         .setup(|tauri_app| {
             let paths = tauri_app.path();
             let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
-            let config_dir = match env("AKTAR_VERI") {
+            let config_dir = match env("PAIRSEND_DATA") {
                 Some(d) => d,
                 None => paths.app_config_dir()?,
             };
-            let download_dir = match env("AKTAR_INDIR") {
+            let download_dir = match env("PAIRSEND_DOWNLOADS") {
                 Some(d) => d,
-                None => paths.download_dir()?.join("Aktar"),
+                None => paths.download_dir()?.join("PairSend"),
             };
-            let name = std::env::var("AKTAR_AD").unwrap_or_else(|_| gethostname::gethostname().to_string_lossy().into_owned());
+            let name = std::env::var("PAIRSEND_NAME").unwrap_or_else(|_| gethostname::gethostname().to_string_lossy().into_owned());
             let manual_file = config_dir.join("addresses.json");
             let (node, mut events) = tauri::async_runtime::block_on(Node::start(Config {
                 config_dir,
@@ -252,7 +252,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = events.recv().await {
                     let value = to_json(&handle.state::<App>(), event);
-                    let _ = handle.emit("aktar", value);
+                    let _ = handle.emit("pairsend", value);
                 }
             });
             Ok(())
@@ -260,12 +260,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
                 window.state::<App>().selected.lock().unwrap().extend(paths.iter().cloned());
-                let _ = window.emit("aktar", json!({ "type": "dropped" }));
+                let _ = window.emit("pairsend", json!({ "type": "dropped" }));
             }
         })
         .invoke_handler(tauri::generate_handler![
             state, answer, pair, pair_address, unpair, pick, remove_selected, send, cancel, set_visible, open_folder
         ])
         .run(tauri::generate_context!())
-        .expect("uygulama başlatılamadı");
+        .expect("failed to start the application");
 }

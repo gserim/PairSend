@@ -94,7 +94,7 @@ pub(crate) fn clean_name(s: &str) -> String {
         .take(40)
         .collect();
     let n = n.trim();
-    if n.is_empty() { "Adsız cihaz".into() } else { n.into() }
+    if n.is_empty() { "Unnamed device".into() } else { n.into() }
 }
 
 impl Node {
@@ -127,7 +127,7 @@ impl Node {
             let n = node.clone();
             tokio::spawn(async move {
                 if let Err(e) = discovery::run(n).await {
-                    eprintln!("cihaz bulma başlatılamadı: {e}");
+                    eprintln!("could not start device discovery: {e}");
                 }
             });
         }
@@ -163,7 +163,7 @@ impl Node {
 
     async fn connect(&self, addrs: &[SocketAddr], pin: Option<String>) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
         let connector = TlsConnector::from(tls::client_config(&self.identity, pin)?);
-        let mut last = anyhow!("cihazın adresi bilinmiyor");
+        let mut last = anyhow!("device address is unknown");
         // Duyurular sahte olabilir: doğru kimliği kanıtlayan adresi bulana kadar dene.
         for addr in addrs {
             let attempt = async {
@@ -173,7 +173,7 @@ impl Node {
             };
             match attempt.await {
                 Ok(s) => return Ok(s),
-                Err(e) => last = e.context(format!("{addr} adresine güvenli bağlantı kurulamadı")),
+                Err(e) => last = e.context(format!("could not connect securely to {addr}")),
             }
         }
         Err(last)
@@ -192,7 +192,7 @@ impl Node {
         let (their_nonce, name) = match timeout(HANDSHAKE, wire::read(&mut stream, wire::SMALL)).await?? {
             Msg::PairNonce { nonce, name } => (decode32(&nonce)?, clean_name(&name)),
             Msg::Reject { reason } => bail!("{}", clean_name(&reason)),
-            _ => bail!("beklenmeyen yanıt"),
+            _ => bail!("unexpected response"),
         };
         wire::write(&mut stream, &Msg::PairReveal { nonce: hex::encode(nonce) }).await?;
         let code = pair_code(&exporter, self.fingerprint(), &peer_fp, &nonce, &their_nonce);
@@ -209,16 +209,16 @@ impl Node {
     ) -> Result<()> {
         let commit = match timeout(HANDSHAKE, wire::read(&mut stream, wire::SMALL)).await?? {
             Msg::PairCommit { commit } => commit,
-            _ => bail!("beklenmeyen mesaj"),
+            _ => bail!("unexpected message"),
         };
         let nonce: [u8; 32] = rand::random();
         wire::write(&mut stream, &Msg::PairNonce { nonce: hex::encode(nonce), name: self.name.clone() }).await?;
         let their_nonce = match timeout(HANDSHAKE, wire::read(&mut stream, wire::SMALL)).await?? {
             Msg::PairReveal { nonce } => decode32(&nonce)?,
-            _ => bail!("beklenmeyen mesaj"),
+            _ => bail!("unexpected message"),
         };
         if commitment(&their_nonce) != commit {
-            bail!("eşleştirme doğrulaması başarısız");
+            bail!("pairing verification failed");
         }
         let code = pair_code(&exporter, &peer_fp, self.fingerprint(), &their_nonce, &nonce);
         self.confirm_pair(stream, peer_fp, name, code, true).await
@@ -245,12 +245,12 @@ impl Node {
                     a = &mut answer, if !mine_ok => {
                         let ok = a.unwrap_or(false);
                         wire::write(&mut w, &Msg::PairConfirm { ok }).await?;
-                        if !ok { bail!("eşleşme reddedildi"); }
+                        if !ok { bail!("pairing declined"); }
                         mine_ok = true;
                     }
-                    m = &mut theirs, if !theirs_ok => match m.context("karşı taraf bağlantıyı kapattı")? {
+                    m = &mut theirs, if !theirs_ok => match m.context("the other device closed the connection")? {
                         Msg::PairConfirm { ok: true } => theirs_ok = true,
-                        _ => bail!("karşı taraf eşleşmeyi reddetti"),
+                        _ => bail!("the other device declined pairing"),
                     }
                 }
             }
@@ -259,7 +259,7 @@ impl Node {
         };
         let result: Result<()> = match timeout(HUMAN, exchange).await {
             Ok(r) => r,
-            Err(_) => Err(anyhow!("eşleştirme zaman aşımına uğradı")),
+            Err(_) => Err(anyhow!("pairing timed out")),
         };
         let result = result.and_then(|()| self.trust.add(&peer_fp, &name));
         self.emit(Event::PairEnded { fingerprint: peer_fp, name, error: result.as_ref().err().map(|e| format!("{e:#}")) });
@@ -288,7 +288,7 @@ impl Node {
         let entry = self.transfers.lock().unwrap().remove(&id);
         if let Some((handle, peer, incoming)) = entry {
             handle.abort();
-            self.emit(Event::Finished { id, peer, incoming, files: 0, error: Some("iptal edildi".into()) });
+            self.emit(Event::Finished { id, peer, incoming, files: 0, error: Some("cancelled".into()) });
         }
     }
 
@@ -299,12 +299,12 @@ impl Node {
     }
 
     async fn send(&self, id: u64, fp: &str, addrs: &[SocketAddr], items: Vec<SendItem>) -> Result<()> {
-        let peer = self.trust.name_of(fp).context("bu cihazla eşleşmemişsiniz")?;
+        let peer = self.trust.name_of(fp).context("not paired with this device")?;
         if items.is_empty() {
-            bail!("gönderilecek dosya yok");
+            bail!("no files to send");
         }
         if items.len() > MAX_FILES {
-            bail!("tek seferde en fazla {MAX_FILES} dosya gönderilebilir");
+            bail!("at most {MAX_FILES} files per transfer");
         }
         // pin: yalnızca eşleşilen anahtarın sahibi bağlantıyı tamamlayabilir.
         let mut stream = self.connect(addrs, Some(fp.to_string())).await?;
@@ -314,13 +314,14 @@ impl Node {
         let total = total_size(&files)?;
         wire::write(&mut stream, &Msg::Offer { files }).await?;
         let mut progress = Progress::new(self, id, peer, false, total);
-        progress.add(0, "karşı tarafın onayı bekleniyor");
+        // An empty file name means: waiting for the receiver to accept.
+        progress.add(0, "");
         expect_ok(timeout(HUMAN + HANDSHAKE, wire::read(&mut stream, wire::SMALL)).await??)?;
 
         let mut buf = vec![0u8; CHUNK];
         for item in items {
             let mut file = match item.source {
-                Source::Path(p) => tokio::fs::File::open(&p).await.with_context(|| format!("açılamadı: {}", p.display()))?,
+                Source::Path(p) => tokio::fs::File::open(&p).await.with_context(|| format!("could not open: {}", p.display()))?,
                 Source::File(f) => tokio::fs::File::from_std(f),
             };
             let mut hash = Sha256::new();
@@ -329,7 +330,7 @@ impl Node {
                 let want = left.min(CHUNK as u64) as usize;
                 let n = file.read(&mut buf[..want]).await?;
                 if n == 0 {
-                    bail!("dosya gönderim sırasında değişti: {}", item.meta.path);
+                    bail!("file changed while sending: {}", item.meta.path);
                 }
                 hash.update(&buf[..n]);
                 timeout(IDLE, stream.write_all(&buf[..n])).await??;
@@ -337,12 +338,12 @@ impl Node {
                 progress.add(n as u64, &item.meta.path);
             }
             if file.read(&mut buf[..1]).await? != 0 {
-                bail!("dosya gönderim sırasında değişti: {}", item.meta.path);
+                bail!("file changed while sending: {}", item.meta.path);
             }
             wire::write(&mut stream, &Msg::FileEnd { sha256: hex::encode(hash.finalize()) }).await?;
             match timeout(FLUSH, wire::read(&mut stream, wire::SMALL)).await?? {
                 Msg::FileAck { ok: true } => {}
-                _ => bail!("karşı taraf dosyayı doğrulayamadı: {}", item.meta.path),
+                _ => bail!("the other device could not verify: {}", item.meta.path),
             }
         }
         let _ = stream.shutdown().await;
@@ -356,19 +357,19 @@ impl Node {
         let (peer_fp, exporter) = session(stream.get_ref().1)?;
         let (name, intent) = match timeout(HANDSHAKE, wire::read(&mut stream, wire::SMALL)).await?? {
             Msg::Hello { version: wire::VERSION, name, intent } => (clean_name(&name), intent),
-            _ => return reject(&mut stream, "uyumsuz sürüm").await,
+            _ => return reject(&mut stream, "incompatible version").await,
         };
         match intent {
             Intent::Pair => {
                 if !self.visible() {
-                    return reject(&mut stream, "cihaz eşleşmeye kapalı").await;
+                    return reject(&mut stream, "device is not accepting pairing").await;
                 }
                 if self.pair_cooldown.lock().unwrap().is_some_and(|t| t.elapsed() < COOLDOWN) {
-                    return reject(&mut stream, "birazdan tekrar deneyin").await;
+                    return reject(&mut stream, "try again in a moment").await;
                 }
                 // Aynı anda tek eşleştirme penceresi: istek yağmuruna karşı.
                 if self.pairing.swap(true, Ordering::SeqCst) {
-                    return reject(&mut stream, "cihaz meşgul").await;
+                    return reject(&mut stream, "device is busy").await;
                 }
                 let _busy = Flag(&self.pairing);
                 let result = self.answer_pair(stream, peer_fp, name, exporter).await;
@@ -379,7 +380,7 @@ impl Node {
             }
             Intent::Send => {
                 let Some(peer) = self.trust.name_of(&peer_fp) else {
-                    return reject(&mut stream, "bu cihazla eşleşmemişsiniz").await;
+                    return reject(&mut stream, "not paired with this device").await;
                 };
                 wire::write(&mut stream, &Msg::Ready).await?;
                 self.receive(stream, peer).await
@@ -393,17 +394,17 @@ impl Node {
     {
         let files = match timeout(IDLE, wire::read(&mut stream, wire::LARGE)).await?? {
             Msg::Offer { files } => files,
-            _ => bail!("beklenmeyen mesaj"),
+            _ => bail!("unexpected message"),
         };
         if files.is_empty() || files.len() > MAX_FILES {
-            return reject(&mut stream, "geçersiz dosya sayısı").await;
+            return reject(&mut stream, "invalid file count").await;
         }
         // Kullanıcıya sormadan önce bütün adları denetle.
         let mut safe = Vec::with_capacity(files.len());
         for f in &files {
             match paths::sanitize(&f.path) {
                 Ok(p) => safe.push(p),
-                Err(_) => return reject(&mut stream, "güvensiz dosya adı").await,
+                Err(_) => return reject(&mut stream, "unsafe file name").await,
             }
         }
         let total = total_size(&files)?;
@@ -417,13 +418,13 @@ impl Node {
             a = timeout(HUMAN, answer) => matches!(a, Ok(Ok(true))),
             // Onaydan önce gönderen susmalı; veri ya da kapanma = vazgeçti.
             _ = stream.read_u8() => {
-                self.emit(Event::Finished { id, peer, incoming: true, files: 0, error: Some("gönderen vazgeçti".into()) });
+                self.emit(Event::Finished { id, peer, incoming: true, files: 0, error: Some("sender cancelled".into()) });
                 return Ok(());
             }
         };
         if !accepted {
-            self.emit(Event::Finished { id, peer, incoming: true, files: 0, error: Some("reddedildi".into()) });
-            return reject(&mut stream, "alıcı reddetti").await;
+            self.emit(Event::Finished { id, peer, incoming: true, files: 0, error: Some("declined".into()) });
+            return reject(&mut stream, "the receiver declined").await;
         }
 
         let count = files.len();
@@ -451,9 +452,9 @@ impl Node {
         let mut progress = Progress::new(self, id, peer.to_string(), true, total);
         let mut buf = vec![0u8; CHUNK];
         for (meta, parts) in files.iter().zip(safe) {
-            let (name, dirs) = parts.split_last().context("boş yol")?;
+            let (name, dirs) = parts.split_last().context("empty path")?;
             let dir = paths::prepare_dir(&self.download_dir, dirs)?;
-            let part = Part(dir.join(format!(".aktar-{}.part", hex::encode(rand::random::<[u8; 8]>()))));
+            let part = Part(dir.join(format!(".pairsend-{}.part", hex::encode(rand::random::<[u8; 8]>()))));
             let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&part.0).await?;
             let mut hash = Sha256::new();
             let mut left = meta.size;
@@ -461,7 +462,7 @@ impl Node {
                 let want = left.min(CHUNK as u64) as usize;
                 let n = timeout(IDLE, stream.read(&mut buf[..want])).await??;
                 if n == 0 {
-                    bail!("bağlantı kesildi");
+                    bail!("connection lost");
                 }
                 hash.update(&buf[..n]);
                 file.write_all(&buf[..n]).await?;
@@ -470,11 +471,11 @@ impl Node {
             }
             let sent = match timeout(IDLE, wire::read(&mut stream, wire::SMALL)).await?? {
                 Msg::FileEnd { sha256 } => sha256,
-                _ => bail!("beklenmeyen mesaj"),
+                _ => bail!("unexpected message"),
             };
             if sent != hex::encode(hash.finalize()) {
                 wire::write(&mut stream, &Msg::FileAck { ok: false }).await?;
-                bail!("bütünlük denetimi başarısız: {}", meta.path);
+                bail!("integrity check failed: {}", meta.path);
             }
             file.flush().await?;
             file.sync_all().await?;
@@ -559,18 +560,18 @@ impl<'a> Progress<'a> {
 
 /// El sıkışmadan karşı tarafın parmak izini ve oturuma özgü anahtarı alır.
 fn session<D>(conn: &rustls::ConnectionCommon<D>) -> Result<(String, [u8; 32])> {
-    let cert = conn.peer_certificates().and_then(|c| c.first()).context("sertifika yok")?;
-    let exporter = conn.export_keying_material([0u8; 32], b"EXPORTER-aktar-pair", None)?;
+    let cert = conn.peer_certificates().and_then(|c| c.first()).context("no certificate")?;
+    let exporter = conn.export_keying_material([0u8; 32], b"EXPORTER-pairsend-pair", None)?;
     Ok((fingerprint(cert), exporter))
 }
 
 fn commitment(nonce: &[u8; 32]) -> String {
-    hex::encode(Sha256::new().chain_update(b"aktar-commit-v1").chain_update(nonce).finalize())
+    hex::encode(Sha256::new().chain_update(b"pairsend-commit-v1").chain_update(nonce).finalize())
 }
 
 fn pair_code(exporter: &[u8; 32], client_fp: &str, server_fp: &str, client_nonce: &[u8; 32], server_nonce: &[u8; 32]) -> String {
     let h = Sha256::new()
-        .chain_update(b"aktar-sas-v1")
+        .chain_update(b"pairsend-sas-v1")
         .chain_update(exporter)
         .chain_update(client_fp)
         .chain_update(server_fp)
@@ -582,18 +583,18 @@ fn pair_code(exporter: &[u8; 32], client_fp: &str, server_fp: &str, client_nonce
 }
 
 fn decode32(s: &str) -> Result<[u8; 32]> {
-    hex::decode(s)?.try_into().map_err(|_| anyhow!("geçersiz değer"))
+    hex::decode(s)?.try_into().map_err(|_| anyhow!("invalid value"))
 }
 
 fn total_size(files: &[FileMeta]) -> Result<u64> {
-    files.iter().try_fold(0u64, |a, f| a.checked_add(f.size)).context("geçersiz dosya boyutu")
+    files.iter().try_fold(0u64, |a, f| a.checked_add(f.size)).context("invalid file size")
 }
 
 fn expect_ok(m: Msg) -> Result<()> {
     match m {
         Msg::Ready | Msg::Accept => Ok(()),
         Msg::Reject { reason } => bail!("{}", clean_name(&reason)),
-        _ => bail!("beklenmeyen yanıt"),
+        _ => bail!("unexpected response"),
     }
 }
 
@@ -606,10 +607,10 @@ async fn reject<W: AsyncWrite + Unpin>(w: &mut W, reason: &str) -> Result<()> {
 /// Seçilen dosya ve klasörleri gönderim listesine çevirir. Sembolik bağlar atlanır.
 pub fn collect_items(roots: &[PathBuf]) -> Result<Vec<SendItem>> {
     fn walk(path: &Path, rel: String, depth: usize, out: &mut Vec<SendItem>) -> Result<()> {
-        let md = std::fs::metadata(path).with_context(|| format!("okunamadı: {}", path.display()))?;
+        let md = std::fs::metadata(path).with_context(|| format!("could not read: {}", path.display()))?;
         if md.is_dir() {
             if depth > 30 {
-                bail!("klasör derinliği çok fazla");
+                bail!("folders are nested too deeply");
             }
             let mut entries: Vec<_> = std::fs::read_dir(path)?.collect::<std::io::Result<_>>()?;
             entries.sort_by_key(|e| e.file_name());
@@ -617,12 +618,12 @@ pub fn collect_items(roots: &[PathBuf]) -> Result<Vec<SendItem>> {
                 if e.file_type()?.is_symlink() {
                     continue;
                 }
-                let name = e.file_name().into_string().map_err(|n| anyhow!("dosya adı okunamıyor: {n:?}"))?;
+                let name = e.file_name().into_string().map_err(|n| anyhow!("unreadable file name: {n:?}"))?;
                 walk(&e.path(), format!("{rel}/{name}"), depth + 1, out)?;
             }
         } else if md.is_file() {
             if out.len() >= MAX_FILES {
-                bail!("tek seferde en fazla {MAX_FILES} dosya gönderilebilir");
+                bail!("at most {MAX_FILES} files per transfer");
             }
             let mtime = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs());
             // Linux adlarında geçerli olan '\' güvenlik denetimine takılmasın.
@@ -635,7 +636,7 @@ pub fn collect_items(roots: &[PathBuf]) -> Result<Vec<SendItem>> {
     }
     let mut out = Vec::new();
     for root in roots {
-        let name = root.file_name().and_then(|n| n.to_str()).context("geçersiz dosya yolu")?;
+        let name = root.file_name().and_then(|n| n.to_str()).context("invalid file path")?;
         walk(root, name.to_string(), 0, &mut out)?;
     }
     Ok(out)

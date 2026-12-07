@@ -1,58 +1,64 @@
-# Aktar
+# PairSend
 
-Aynı Wi-Fi/yerel ağdaki cihazlar arasında dosya ve klasörleri **orijinal haliyle**
-(sıkıştırmadan, yeniden kodlamadan) doğrudan aktarır. İnternet, sunucu ya da hesap yoktur.
+**English** · [Türkçe](README.tr.md)
 
-## Durum
+Send files and folders directly between devices on the same Wi-Fi or local network,
+**in their original form** (no compression, no re-encoding). No internet, server or account.
 
-| Platform | Durum |
+Every transfer is encrypted, and only devices you have paired by comparing a 6-digit code
+can send to you.
+
+## Status
+
+| Platform | Status |
 |---|---|
-| Linux | Derlendi; arayüzden eşleştirme, gönderme ve alma denendi |
-| Windows | Derlendi; **gerçek Windows'ta henüz denenmedi** |
-| macOS | GitHub derlemesi hazır, henüz çalıştırılmadı |
-| Android | Sıradaki aşama (henüz APK yok) |
-| iOS | Sonraya bırakıldı |
+| Linux | Built; pairing, sending and receiving tested from the interface |
+| Windows | Built; **not yet tried on a real Windows machine** |
+| macOS | Build configured, not yet run |
+| Android | Next step (no APK yet) |
+| iOS | Postponed |
 
-## Kurulum
+The interface is available in English and Turkish.
 
-Hazır kurulum dosyaları bu deponun **Releases** sayfasındadır. `SHA256SUMS.txt` ile
-indirdiğiniz dosyayı doğrulayabilirsiniz.
+## Install
 
-**Windows:** `Aktar_0.1.0_x64-setup.exe` dosyasını çalıştırın. Program imzalı olmadığı için
-Windows uyarırsa "Ek bilgi → Yine de çalıştır" deyin. İlk açılışta güvenlik duvarı sorarsa
-**özel ağlar** için izin verin (Wi-Fi'ınız Windows'ta "Özel ağ" olmalı).
+Installers are published on this repository's **Releases** page; check them against
+`SHA256SUMS.txt`.
 
-**Linux (Ubuntu 24.04+ / Debian 13+):** `sudo apt install ./Aktar_0.1.0_amd64.deb`
-Güvenlik duvarı açıksa `53530/tcp` ve `53530/udp` portlarına yerel ağdan izin verin.
+**Windows:** run `PairSend_0.1.0_x64-setup.exe`. The program is not code-signed, so if Windows
+warns you, choose "More info → Run anyway". If the firewall asks on first start, allow
+**private networks** (your Wi-Fi must be set to "Private network" in Windows).
 
-## Kullanım
+**Linux (Ubuntu 24.04+ / Debian 13+):** `sudo apt install ./PairSend_0.1.0_amd64.deb`
+If a firewall is on, allow `53530/tcp` and `53530/udp` from the local network.
 
-1. İki cihazda da Aktar'ı açın.
-2. Birinde diğerinin yanındaki **Eşleştir**'e basın. İki ekranda **aynı 6 haneli kod**
-   görünüyorsa ikisinde de onaylayın. Bu işlem cihaz başına bir kez yapılır.
-3. Dosyaları ekleyin (veya sürükleyin), **Gönder**'e basın, karşı tarafta **Kabul et** deyin.
+## Use
 
-Gelen dosyalar `İndirilenler/Aktar` klasörüne kaydedilir; var olan dosyanın üzerine yazılmaz.
-Cihaz görünmüyorsa "Cihaz görünmüyor mu?" altından IP adresiyle eşleştirin.
+1. Open PairSend on both devices.
+2. On one of them press **Pair** next to the other. If **the same 6-digit code** appears on
+   both screens, approve on both. This is needed only once per device.
+3. Add (or drag in) files, press **Send**, and press **Accept** on the other side.
 
-## Geliştirme
+Received files are saved to `Downloads/PairSend`; existing files are never overwritten.
+If a device does not appear, open "Device not showing up?" and pair by IP address.
+
+## Build
 
 ```
-cargo test                 # çekirdek ve güvenlik testleri
+cargo test                 # core and security tests
 cd app && npm ci
-npm run tauri build        # bulunduğunuz sistem için kurulum paketi
+npm run tauri build        # installer for the system you are on
 ```
 
-- `crates/core` — protokol, şifreleme, aktarım
-- `crates/cli` — komut satırı sürümü (`aktar al`, `aktar esles`, `aktar gonder`)
-- `app` — masaüstü arayüzü (Tauri 2)
+- `crates/core` — protocol, encryption, transfer
+- `crates/cli` — command line version (`pairsend receive`, `pairsend pair`, `pairsend send`)
+- `app` — desktop interface (Tauri 2)
 
-GitHub'a yüklendiğinde `.github/workflows/derle.yml` Windows, Linux ve macOS paketlerini
-otomatik derler; **Actions** sekmesinden indirilir.
+Details: [security model](docs/SECURITY-MODEL.md), [protocol](docs/PROTOCOL.md)
 
-Ayrıntılar: [docs/GUVENLIK.md](docs/GUVENLIK.md), [docs/PROTOKOL.md](docs/PROTOKOL.md)
+PairSend has **not had an independent security audit**.
 
-## Lisans
+## License
 
-[MIT](LICENSE) © 2026 gserim. Serbestçe kullanabilir, değiştirebilir ve dağıtabilirsiniz;
-telif ve lisans bildirimini korumanız gerekir.
+[MIT](LICENSE) © 2026 gserim. Use, modify and distribute it freely; you must keep the
+copyright and license notice.
