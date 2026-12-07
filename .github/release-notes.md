@@ -1,29 +1,36 @@
 Test release. **It has not had an independent security audit.**
 
-**New in 0.2.0**
-- Received files go straight to your Downloads folder.
-- Settings, History and Info screens.
-- Optional quick save (off by default: every transfer still asks for approval).
+**New in 0.3.0: security**
+- New devices can pair only after you press "Let a new device pair with this one".
+- When pairing, you pick the code shown on the other screen out of three.
+- Your device name is announced only while pairing is open.
+- Programs are warned about; quick save never accepts them.
+- Received files are marked as downloaded (Windows, macOS); received folders are always new.
+- Protection against forged addresses and connection floods; a vulnerable library updated.
+- Builds are checked for known vulnerabilities and carry a signed build record.
 
 | System | File |
 |---|---|
-| Windows | `PairSend_0.2.0_x64-setup.exe` |
-| Linux | `PairSend_0.2.0_amd64.deb` or `.AppImage` |
-| Android 7+ | `PairSend_0.2.0_android.apk` (remove 0.1.0 first, then pair again) |
+| Windows | `PairSend_0.3.0_x64-setup.exe` |
+| Linux | `PairSend_0.3.0_amd64.deb` or `.AppImage` |
+| Android 7+ | `PairSend_0.3.0_android.apk` (remove the old version first, then pair again) |
 | macOS (Apple silicon) | `.dmg` |
 
-The programs are not signed by a recognised publisher, so Windows, macOS and Android will warn
-you during installation. Check downloads against `SHA256SUMS.txt`.
+Update **both** devices. The programs are not signed by a recognised publisher, so Windows,
+macOS and Android will warn you during installation. Check downloads against `SHA256SUMS.txt`.
 
 ---
 
 Deneme sürümü. **Bağımsız bir güvenlik denetiminden geçmedi.**
 
-**0.2.0'daki yenilikler**
-- Gelen dosyalar doğrudan İndirilenler klasörüne kaydedilir.
-- Ayarlar, Geçmiş ve Bilgi ekranları.
-- İsteğe bağlı hızlı kaydet (varsayılan olarak kapalı: her aktarım yine onay ister).
+**0.3.0'daki yenilikler: güvenlik**
+- Yeni cihaz yalnızca "Yeni cihazın eşleşmesine izin ver"e bastıktan sonra eşleşebilir.
+- Eşleşirken diğer ekrandaki kodu üç seçenek arasından seçersiniz.
+- Cihaz adınız yalnızca eşleştirme açıkken ağda duyurulur.
+- Programlar için uyarı verilir; hızlı kaydet bunları asla kabul etmez.
+- Gelen dosyalar "indirildi" olarak işaretlenir (Windows, macOS); gelen klasör her zaman yenidir.
+- Sahte adres ve bağlantı yağmuruna karşı koruma; açığı olan bir kütüphane güncellendi.
+- Derlemeler bilinen açıklara karşı taranır ve imzalı derleme kaydı taşır.
 
-Android'de önce 0.1.0'ı kaldırın, sonra cihazları yeniden eşleştirin. Programlar tanınmış bir
-yayıncı imzası taşımadığı için Windows, macOS ve Android kurulumda uyarır. İndirdiğiniz
-dosyaları `SHA256SUMS.txt` ile doğrulayabilirsiniz.
+**İki cihazı da** güncelleyin. Android'de önce eski sürümü kaldırıp cihazları yeniden eşleştirin.
+Programlar tanınmış bir yayıncı imzası taşımadığı için Windows, macOS ve Android kurulumda uyarır.

@@ -26,3 +26,13 @@ fn kacis_girisimleri_reddedilir() {
         assert!(sanitize(bad).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn calistirilabilir_dosyalar_taninir() {
+    for name in ["a.exe", "klasor/b.APK", "c.pdf.scr", "d.sh", "e.html", "f.docm", "g.dll"] {
+        assert!(pairsend_core::paths::is_program(name), "{name}");
+    }
+    for name in ["a.jpg", "a.pdf", "exe", "a.exe/not.txt", "film.mp4", "a.zip"] {
+        assert!(!pairsend_core::paths::is_program(name), "{name}");
+    }
+}

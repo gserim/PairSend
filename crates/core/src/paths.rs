@@ -29,7 +29,7 @@ fn component(c: &str) -> Result<String> {
         .chars()
         .map(|ch| {
             // Yön değiştirme karakterleri (U+202E vb.) ".exe" gibi uzantıları gizleyebilir.
-            let bidi = matches!(ch, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+            let bidi = matches!(ch, '\u{061C}' | '\u{200B}' | '\u{FEFF}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
             if ch.is_control() || bidi || "<>:\"|?*".contains(ch) { '_' } else { ch }
         })
         .collect();
@@ -83,6 +83,37 @@ pub fn prepare_dir(root: &Path, dirs: &[String]) -> Result<PathBuf> {
         }
     }
     Ok(p)
+}
+
+/// Creates a folder that did not exist before: `name`, else `name (1)`, `name (2)`…
+pub fn new_dir(root: &Path, name: &str) -> Result<PathBuf> {
+    fs::create_dir_all(root)?;
+    for n in 0..10_000 {
+        let target = if n == 0 { root.join(name) } else { root.join(format!("{name} ({n})")) };
+        match fs::create_dir(&target) {
+            Ok(()) => return Ok(target),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    bail!("no free folder name found")
+}
+
+/// Programs, scripts, installers and other files that can run code when opened.
+/// Used to warn before such a file is accepted.
+pub fn is_program(path: &str) -> bool {
+    const RUNS: &[&str] = &[
+        "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "msp", "com", "scr", "pif", "cpl", "dll", "sys",
+        "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "ws", "hta", "lnk", "url", "scf",
+        "reg", "inf", "msc", "gadget", "chm", "library-ms", "settingcontent-ms", "application", "appref-ms",
+        "diagcab", "iso", "img", "vhd", "vhdx", "docm", "dotm", "xlsm", "xltm", "xlam", "pptm",
+        "jar", "apk", "apks", "apkm", "aab", "xapk",
+        "sh", "bash", "zsh", "run", "desktop", "appimage", "deb", "rpm", "flatpakref", "snap", "py", "pyw", "pl", "rb",
+        "command", "terminal", "dmg", "pkg", "app", "scpt", "workflow", "webloc", "inetloc",
+        "html", "htm", "xhtml", "mht", "mhtml", "svg",
+    ];
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.').is_some_and(|(_, ext)| RUNS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
 fn numbered(name: &str, n: u32) -> String {

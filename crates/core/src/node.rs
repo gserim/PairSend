@@ -3,7 +3,7 @@
 use crate::{
     discovery::{self, Peers},
     identity::{fingerprint, Identity},
-    paths, tls,
+    origin, paths, tls,
     trust::TrustStore,
     wire::{self, FileMeta, Intent, Msg},
 };
@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use rustls::pki_types::ServerName;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
@@ -23,7 +23,7 @@ use std::{
 use tokio::{
     io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{mpsc, oneshot, Semaphore},
+    sync::{mpsc, oneshot},
     task::{AbortHandle, JoinHandle, JoinSet},
     time::timeout,
 };
@@ -36,6 +36,9 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(60);
 const HUMAN: Duration = Duration::from_secs(120);
 const COOLDOWN: Duration = Duration::from_secs(10);
+/// Connections that have not got as far as an accepted transfer.
+const MAX_CONNECTIONS: usize = 64;
+const MAX_PER_ADDRESS: usize = 6;
 /// Büyük dosyanın diske yazılmasının tamamlanması uzun sürebilir.
 const FLUSH: Duration = Duration::from_secs(600);
 
@@ -77,9 +80,20 @@ pub struct Node {
     visible: AtomicBool,
     next_id: AtomicU64,
     pairing: AtomicBool,
+    /// New devices may ask to pair only until this moment.
+    pairing_until: Mutex<Option<Instant>>,
+    /// Devices with a request waiting for an answer: one each.
+    offering: Mutex<HashSet<String>>,
     /// Başarısız bir gelen eşleştirmeden sonra kısa süre yenisi kabul edilmez.
     pair_cooldown: Mutex<Option<Instant>>,
-    transfers: Mutex<HashMap<u64, (AbortHandle, String, bool)>>,
+    transfers: Mutex<HashMap<u64, Transfer>>,
+}
+
+struct Transfer {
+    handle: AbortHandle,
+    peer: String,
+    fingerprint: String,
+    incoming: bool,
 }
 
 pub struct Config {
@@ -122,6 +136,8 @@ impl Node {
             visible: AtomicBool::new(true),
             next_id: AtomicU64::new(1),
             pairing: AtomicBool::new(false),
+            pairing_until: Mutex::default(),
+            offering: Mutex::default(),
             pair_cooldown: Mutex::default(),
             transfers: Mutex::default(),
         });
@@ -173,11 +189,37 @@ impl Node {
         let Some((stop, task)) = server else { return };
         let _ = stop.send(());
         let _ = task.await;
-        let incoming: Vec<u64> =
-            self.transfers.lock().unwrap().iter().filter(|(_, t)| t.2).map(|(id, _)| *id).collect();
-        for id in incoming {
+        self.cancel_where(|t| t.incoming);
+    }
+
+    fn cancel_where(&self, wanted: impl Fn(&Transfer) -> bool) {
+        let ids: Vec<u64> =
+            self.transfers.lock().unwrap().iter().filter(|(_, t)| wanted(t)).map(|(id, _)| *id).collect();
+        for id in ids {
             self.cancel(id);
         }
+    }
+
+    /// Lets new devices ask to pair for a while. Outside that time their requests are
+    /// refused and the device's name is not announced on the network.
+    pub fn allow_pairing(&self, time: Duration) {
+        *self.pairing_until.lock().unwrap() = Instant::now().checked_add(time);
+    }
+    pub fn close_pairing(&self) {
+        *self.pairing_until.lock().unwrap() = None;
+    }
+    /// Seconds left; 0 while closed.
+    pub fn pairing_seconds(&self) -> u64 {
+        let until = *self.pairing_until.lock().unwrap();
+        let left = until.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
+        left.as_secs() + u64::from(left.subsec_nanos() > 0)
+    }
+
+    /// Forgets a paired device and stops whatever is running with it.
+    pub fn unpair(&self, fp: &str) -> Result<()> {
+        self.trust.remove(fp)?;
+        self.cancel_where(|t| t.fingerprint == fp);
+        Ok(())
     }
 
     pub fn fingerprint(&self) -> &str {
@@ -206,17 +248,28 @@ impl Node {
 
     async fn connect(&self, addrs: &[SocketAddr], pin: Option<String>) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
         let connector = TlsConnector::from(tls::client_config(&self.identity, pin)?);
-        let mut last = anyhow!("device address is unknown");
-        // Duyurular sahte olabilir: doğru kimliği kanıtlayan adresi bulana kadar dene.
+        let mut addrs = addrs.to_vec();
+        addrs.sort();
+        addrs.dedup();
+        // Duyurular sahte olabilir: hepsi aynı anda denenir, böylece sahte bir adres
+        // gerçek cihazı geciktiremez. Doğru kimliği kanıtlayan ilk adres kazanır.
+        let mut attempts = JoinSet::new();
         for addr in addrs {
-            let attempt = async {
-                let tcp = timeout(CONNECT, TcpStream::connect(addr)).await??;
-                let name = ServerName::from(IpAddr::from(addr.ip()));
-                Ok::<_, anyhow::Error>(timeout(HANDSHAKE, connector.connect(name, tcp)).await??)
-            };
-            match attempt.await {
-                Ok(s) => return Ok(s),
-                Err(e) => last = e.context(format!("could not connect securely to {addr}")),
+            let connector = connector.clone();
+            attempts.spawn(async move {
+                let attempt = async {
+                    let tcp = timeout(CONNECT, TcpStream::connect(addr)).await??;
+                    let name = ServerName::from(addr.ip());
+                    Ok::<_, anyhow::Error>(timeout(HANDSHAKE, connector.connect(name, tcp)).await??)
+                };
+                attempt.await.map_err(|e| e.context(format!("could not connect securely to {addr}")))
+            });
+        }
+        let mut last = anyhow!("device address is unknown");
+        while let Some(done) = attempts.join_next().await {
+            match done? {
+                Ok(stream) => return Ok(stream),
+                Err(e) => last = e,
             }
         }
         Err(last)
@@ -225,8 +278,10 @@ impl Node {
     // ───────────── Eşleştirme ─────────────
 
     /// Karşı cihaza eşleşme isteği gönderir. Kod onayı `Event::PairRequest` ile istenir.
-    pub async fn pair(&self, addrs: &[SocketAddr]) -> Result<String> {
-        let mut stream = self.connect(addrs, None).await?;
+    /// `expected` is the fingerprint of the device the user picked from the list; it is
+    /// `None` only when an address was typed in.
+    pub async fn pair(&self, addrs: &[SocketAddr], expected: Option<&str>) -> Result<String> {
+        let mut stream = self.connect(addrs, expected.map(String::from)).await?;
         let (peer_fp, exporter) = session(stream.get_ref().1)?;
         let nonce: [u8; 32] = rand::random();
         wire::write(&mut stream, &Msg::Hello { version: wire::VERSION, name: self.name(), intent: Intent::Pair }).await?;
@@ -305,6 +360,10 @@ impl Node {
             Err(_) => Err(anyhow!("pairing timed out")),
         };
         let result = result.and_then(|()| self.trust.add(&peer_fp, &name));
+        // One new device per opening. Closed before anyone hears that it worked.
+        if incoming && result.is_ok() {
+            self.close_pairing();
+        }
         self.emit(Event::PairEnded { fingerprint: peer_fp, name, error: result.as_ref().err().map(|e| format!("{e:#}")) });
         result
     }
@@ -318,18 +377,19 @@ impl Node {
         let count = items.len();
         let node = self.clone();
         let p = peer.clone();
+        let target = fp.clone();
         let mut transfers = self.transfers.lock().unwrap();
         let task = tokio::spawn(async move {
             let result = node.send(id, &fp, &addrs, items).await;
             node.finish(id, p, false, count, result);
         });
-        transfers.insert(id, (task.abort_handle(), peer, false));
+        transfers.insert(id, Transfer { handle: task.abort_handle(), peer, fingerprint: target, incoming: false });
         id
     }
 
     pub fn cancel(&self, id: u64) {
         let entry = self.transfers.lock().unwrap().remove(&id);
-        if let Some((handle, peer, incoming)) = entry {
+        if let Some(Transfer { handle, peer, incoming, .. }) = entry {
             handle.abort();
             self.emit(Event::Finished { id, peer, incoming, files: 0, error: Some("cancelled".into()) });
         }
@@ -404,8 +464,8 @@ impl Node {
         };
         match intent {
             Intent::Pair => {
-                if !self.visible() {
-                    return reject(&mut stream, "device is not accepting pairing").await;
+                if self.pairing_seconds() == 0 {
+                    return reject(&mut stream, "pairing is closed on that device").await;
                 }
                 if self.pair_cooldown.lock().unwrap().is_some_and(|t| t.elapsed() < COOLDOWN) {
                     return reject(&mut stream, "try again in a moment").await;
@@ -451,12 +511,17 @@ impl Node {
             }
         }
         let total = total_size(&files)?;
+        // A paired device cannot bury the user under approval windows.
+        if !self.offering.lock().unwrap().insert(fingerprint.clone()) {
+            return reject(&mut stream, "a request is already waiting").await;
+        }
+        let _waiting = Waiting(&self.offering, fingerprint.clone());
         // Kullanıcıya diske gerçekte yazılacak adlar gösterilir.
         let shown: Vec<FileMeta> = files.iter().zip(&safe).map(|(f, p)| FileMeta { path: p.join("/"), ..f.clone() }).collect();
 
         let id = self.new_id();
         let (reply, answer) = oneshot::channel();
-        self.emit(Event::Offer { id, from: peer.clone(), fingerprint, files: shown, reply });
+        self.emit(Event::Offer { id, from: peer.clone(), fingerprint: fingerprint.clone(), files: shown, reply });
         let accepted = tokio::select! {
             a = timeout(HUMAN, answer) => matches!(a, Ok(Ok(true))),
             // Onaydan önce gönderen susmalı; veri ya da kapanma = vazgeçti.
@@ -465,7 +530,8 @@ impl Node {
                 return Ok(());
             }
         };
-        if !accepted {
+        // Unpaired while the question was open: nothing is accepted any more.
+        if !accepted || self.trust.name_of(&fingerprint).is_none() {
             self.emit(Event::Finished { id, peer, incoming: true, files: 0, error: Some("declined".into()) });
             return reject(&mut stream, "the receiver declined").await;
         }
@@ -478,7 +544,7 @@ impl Node {
             let result = node.save(id, &p, stream, files, safe, total).await;
             node.finish(id, p, true, count, result);
         });
-        transfers.insert(id, (task.abort_handle(), peer, true));
+        transfers.insert(id, Transfer { handle: task.abort_handle(), peer, fingerprint, incoming: true });
         Ok(())
     }
 
@@ -496,9 +562,25 @@ impl Node {
         let root = self.download_dir();
         let mut progress = Progress::new(self, id, peer.to_string(), true, total);
         let mut buf = vec![0u8; CHUNK];
+        // Folder name as sent → folder created for this transfer. Nothing is ever
+        // added to a folder that was already there.
+        let mut folders: HashMap<String, PathBuf> = HashMap::new();
         for (meta, parts) in files.iter().zip(safe) {
             let (name, dirs) = parts.split_last().context("empty path")?;
-            let dir = paths::prepare_dir(&root, dirs)?;
+            let dir = match dirs.split_first() {
+                None => paths::prepare_dir(&root, &[])?,
+                Some((top, rest)) => {
+                    let base = match folders.get(top) {
+                        Some(base) => base.clone(),
+                        None => {
+                            let base = paths::new_dir(&root, top)?;
+                            folders.insert(top.clone(), base.clone());
+                            base
+                        }
+                    };
+                    paths::prepare_dir(&base, rest)?
+                }
+            };
             let temp = dir.join(format!(".pairsend-{}.part", hex::encode(rand::random::<[u8; 8]>())));
             // Created without awaiting: a cancel in between would run the clean-up
             // first and leave the file behind.
@@ -529,6 +611,8 @@ impl Node {
             file.flush().await?;
             file.sync_all().await?;
             let std_file = file.into_std().await;
+            // Before the time is set: writing the mark would change it.
+            origin::mark(&part.0);
             if let Some(t) = meta.mtime.and_then(|s| UNIX_EPOCH.checked_add(Duration::from_secs(s))) {
                 let _ = std_file.set_times(std::fs::FileTimes::new().set_modified(t));
             }
@@ -543,7 +627,7 @@ impl Node {
 }
 
 async fn accept_loop(node: Arc<Node>, listener: TcpListener, acceptor: TlsAcceptor, mut stop: oneshot::Receiver<()>) {
-    let slots = Arc::new(Semaphore::new(16));
+    let busy = Arc::new(Mutex::new(HashMap::new()));
     let mut connections = JoinSet::new();
     loop {
         while connections.try_join_next().is_some() {}
@@ -558,7 +642,7 @@ async fn accept_loop(node: Arc<Node>, listener: TcpListener, acceptor: TlsAccept
         if !discovery::is_local(from.ip()) {
             continue;
         }
-        let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
+        let Some(slot) = Slot::take(&busy, from.ip()) else { continue };
         let (node, acceptor) = (node.clone(), acceptor.clone());
         connections.spawn(async move {
             let _slot = slot;
@@ -577,6 +661,38 @@ struct Part(PathBuf);
 impl Drop for Part {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// One open connection, counted against its address so that a single machine
+/// cannot keep everybody else out.
+struct Slot(Arc<Mutex<HashMap<IpAddr, usize>>>, IpAddr);
+impl Slot {
+    fn take(busy: &Arc<Mutex<HashMap<IpAddr, usize>>>, from: IpAddr) -> Option<Slot> {
+        let mut map = busy.lock().unwrap();
+        if map.values().sum::<usize>() >= MAX_CONNECTIONS || map.get(&from).copied().unwrap_or(0) >= MAX_PER_ADDRESS {
+            return None;
+        }
+        *map.entry(from).or_insert(0) += 1;
+        Some(Slot(busy.clone(), from))
+    }
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut map = self.0.lock().unwrap();
+        if let Some(n) = map.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                map.remove(&self.1);
+            }
+        }
+    }
+}
+
+struct Waiting<'a>(&'a Mutex<HashSet<String>>, String);
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
     }
 }
 
@@ -639,6 +755,21 @@ fn pair_code(exporter: &[u8; 32], client_fp: &str, server_fp: &str, client_nonce
         .finalize();
     let n = u64::from_be_bytes(h[..8].try_into().unwrap()) % 1_000_000;
     format!("{:03} {:03}", n / 1000, n % 1000)
+}
+
+/// The pairing code hidden among two made-up ones. The side that was asked has to
+/// pick the code shown on the other screen, so it cannot be confirmed blindly.
+pub fn code_choices(code: &str) -> Vec<String> {
+    let mut choices: Vec<String> = Vec::new();
+    while choices.len() < 2 {
+        let n: u32 = rand::random::<u32>() % 1_000_000;
+        let fake = format!("{:03} {:03}", n / 1000, n % 1000);
+        if fake != code && !choices.contains(&fake) {
+            choices.push(fake);
+        }
+    }
+    choices.insert(rand::random::<u32>() as usize % 3, code.to_string());
+    choices
 }
 
 fn decode32(s: &str) -> Result<[u8; 32]> {

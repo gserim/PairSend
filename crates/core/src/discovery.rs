@@ -28,6 +28,7 @@ struct Announce {
 #[derive(Clone, Serialize)]
 pub struct Peer {
     pub fingerprint: String,
+    /// Empty while the device is not open for pairing.
     pub name: String,
     pub addrs: Vec<SocketAddr>,
 }
@@ -50,9 +51,13 @@ impl Peers {
         }
         let e = map.entry(fp).or_insert_with(|| Entry { name: name.clone(), addrs: HashMap::new() });
         e.name = name;
-        if e.addrs.contains_key(&addr) || e.addrs.len() < MAX_ADDRS {
-            e.addrs.insert(addr, Instant::now());
+        // Forged announcements must not be able to keep the real address out.
+        if !e.addrs.contains_key(&addr) && e.addrs.len() >= MAX_ADDRS {
+            if let Some(oldest) = e.addrs.iter().min_by_key(|(_, t)| **t).map(|(a, _)| *a) {
+                e.addrs.remove(&oldest);
+            }
         }
+        e.addrs.insert(addr, Instant::now());
     }
 
     pub fn list(&self) -> Vec<Peer> {
@@ -115,7 +120,8 @@ pub(crate) async fn run(node: std::sync::Arc<crate::Node>) -> std::io::Result<()
                 if !node.visible() || !node.running() { continue; }
                 let msg = serde_json::to_vec(&Announce {
                     app: "pairsend1".into(),
-                    name: node.name(),
+                    // Strangers on the network see no name unless pairing is open.
+                    name: if node.pairing_seconds() > 0 { node.name() } else { String::new() },
                     port: node.port(),
                     fingerprint: node.fingerprint().to_string(),
                 }).unwrap_or_default();
@@ -140,7 +146,8 @@ pub(crate) async fn run(node: std::sync::Arc<crate::Node>) -> std::io::Result<()
                     || !is_local(from.ip())
                 { continue; }
                 let trusted = node.trust.name_of(&a.fingerprint).is_some();
-                node.peers.seen(a.fingerprint, crate::node::clean_name(&a.name), SocketAddr::new(from.ip(), a.port), trusted);
+                let name = if a.name.is_empty() { a.name } else { crate::node::clean_name(&a.name) };
+                node.peers.seen(a.fingerprint, name, SocketAddr::new(from.ip(), a.port), trusted);
             }
         }
     }

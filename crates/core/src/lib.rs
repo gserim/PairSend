@@ -4,6 +4,7 @@
 pub mod discovery;
 pub mod identity;
 pub mod node;
+pub mod origin;
 pub mod paths;
 pub mod tls;
 pub mod trust;

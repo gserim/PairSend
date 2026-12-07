@@ -101,13 +101,22 @@ impl Settings {
     }
 }
 
-/// A crash while writing leaves the previous file in place.
+/// A crash while writing leaves the previous file in place. Only the owner can read
+/// the file: the history holds previews of received pictures.
 pub fn write_atomic(file: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let temp = file.with_extension("tmp");
-    std::fs::write(&temp, data)?;
+    let _ = std::fs::remove_file(&temp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    std::io::Write::write_all(&mut options.open(&temp)?, data)?;
     std::fs::rename(&temp, file)
 }
 

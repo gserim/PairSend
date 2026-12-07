@@ -20,6 +20,10 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
 
+    // Ignore taps while another app draws over this one, so that nobody can trick
+    // the user into pressing "Accept".
+    window.decorView.filterTouchesWhenObscured = true
+
     // Keep the page clear of the status bar, navigation bar and keyboard.
     ViewCompat.setOnApplyWindowInsetsListener(findViewById<View>(android.R.id.content)) { view, insets ->
       val bars = insets.getInsets(

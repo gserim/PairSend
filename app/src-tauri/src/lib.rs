@@ -7,17 +7,23 @@ mod history;
 mod settings;
 
 use history::History;
-use pairsend_core::{collect_items, node::Config, Event, Node, SendItem};
+use pairsend_core::{
+    collect_items,
+    node::{code_choices, Config},
+    paths::is_program,
+    Event, Node, SendItem,
+};
 use serde_json::{json, Value};
 use settings::Settings;
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
+    time::Duration,
 };
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -25,6 +31,14 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
 
 const PROJECT_URL: &str = "https://github.com/gserim/PairSend";
+/// How long new devices may ask to pair after the user allows it.
+const PAIRING_WINDOW: Duration = Duration::from_secs(180);
+
+/// A question on screen. For an incoming pairing, `code` must be picked correctly.
+struct Prompt {
+    reply: oneshot::Sender<bool>,
+    code: Option<String>,
+}
 
 /// One entry of the "files to send" list. On phones `source` is a content:// address.
 struct Picked {
@@ -37,7 +51,7 @@ struct Picked {
 struct App {
     node: Arc<Node>,
     /// Kullanıcı yanıtı bekleyen pencereler.
-    prompts: Mutex<HashMap<u64, oneshot::Sender<bool>>>,
+    prompts: Mutex<HashMap<u64, Prompt>>,
     next_prompt: AtomicU64,
     selected: Mutex<Vec<Picked>>,
     /// Elle girilen adresler (ağ cihaz bulmayı engelliyorsa).
@@ -158,9 +172,9 @@ impl App {
         Ok(out)
     }
 
-    fn prompt(&self, reply: oneshot::Sender<bool>) -> u64 {
+    fn prompt(&self, reply: oneshot::Sender<bool>, code: Option<String>) -> u64 {
         let key = self.next_prompt.fetch_add(1, Ordering::Relaxed);
-        self.prompts.lock().unwrap().insert(key, reply);
+        self.prompts.lock().unwrap().insert(key, Prompt { reply, code });
         key
     }
 
@@ -176,18 +190,31 @@ impl App {
 
 fn to_json(app: &App, event: Event) -> Value {
     match event {
-        Event::PairRequest { name, fingerprint, code, incoming, reply } => json!({
-            "type": "pair", "prompt": app.prompt(reply), "name": name,
-            "fingerprint": fingerprint, "code": code, "incoming": incoming
+        // The side that was asked gets three codes and not the answer.
+        Event::PairRequest { name, fingerprint, code, incoming: true, reply } => json!({
+            "type": "pair", "choices": code_choices(&code), "prompt": app.prompt(reply, Some(code)),
+            "name": name, "fingerprint": fingerprint, "incoming": true
+        }),
+        Event::PairRequest { name, fingerprint, code, incoming: false, reply } => json!({
+            "type": "pair", "prompt": app.prompt(reply, None), "name": name,
+            "fingerprint": fingerprint, "code": code, "incoming": false
         }),
         Event::PairEnded { fingerprint, name, error } => {
             json!({ "type": "pairEnded", "fingerprint": fingerprint, "name": name, "error": error })
         }
         Event::Offer { id, from, files, reply, .. } => {
             let total: u64 = files.iter().map(|f| f.size).sum();
-            let shown: Vec<Value> = files.iter().take(200).map(|f| json!({ "path": f.path, "size": f.size })).collect();
-            json!({ "type": "offer", "prompt": app.prompt(reply), "id": id, "from": from,
-                    "count": files.len(), "total": total, "files": shown })
+            // Programs first, so that none can hide below the end of the list.
+            let mut order: Vec<_> = files.iter().map(|f| (is_program(&f.path), f)).collect();
+            order.sort_by_key(|(program, _)| !program);
+            let programs = order.iter().filter(|(program, _)| *program).count();
+            let shown: Vec<Value> = order
+                .iter()
+                .take(200)
+                .map(|(program, f)| json!({ "path": f.path, "size": f.size, "program": program }))
+                .collect();
+            json!({ "type": "offer", "prompt": app.prompt(reply, None), "id": id, "from": from,
+                    "count": files.len(), "total": total, "files": shown, "programs": programs })
         }
         Event::Progress { id, peer, incoming, file, done, total } => json!({
             "type": "progress", "id": id, "peer": peer, "incoming": incoming,
@@ -211,9 +238,11 @@ fn forward(handle: &AppHandle, event: Event) {
             }
             return;
         }
-        // Quick save: only for paired devices (others never get this far).
+        // Quick save: only for paired devices (others never get this far), and only
+        // for pictures, media, documents and archives. Anything else is asked about.
         Event::Offer { from, fingerprint, files, reply, .. }
-            if app.settings.lock().unwrap().auto_accepts(&fingerprint) =>
+            if app.settings.lock().unwrap().auto_accepts(&fingerprint)
+                && files.iter().all(|f| history::safe_to_open(Path::new(&f.path))) =>
         {
             let _ = reply.send(true);
             json!({ "type": "autoAccepted", "from": from, "count": files.len() })
@@ -245,7 +274,8 @@ fn state(handle: AppHandle, app: State<App>) -> Value {
                     "favorite": settings.favorites.contains(&t.fingerprint) })
         })
         .collect();
-    peers.extend(found.iter().filter(|p| app.node.trust.name_of(&p.fingerprint).is_none()).map(
+    // New devices appear only while they are open for pairing (they announce a name).
+    peers.extend(found.iter().filter(|p| !p.name.is_empty() && app.node.trust.name_of(&p.fingerprint).is_none()).map(
         |p| json!({ "fingerprint": p.fingerprint, "name": p.name, "paired": false, "online": true, "manual": false }),
     ));
     let selected: Vec<Value> = app
@@ -269,6 +299,7 @@ fn state(handle: AppHandle, app: State<App>) -> Value {
         "name": app.node.name(), "fingerprint": app.node.fingerprint(), "port": app.node.port(),
         "ips": ips, "folder": app.node.download_dir(), "visible": app.node.visible(),
         "running": app.node.running(), "mobile": cfg!(mobile), "autostart": autostart,
+        "pairingSeconds": app.node.pairing_seconds(),
         "version": handle.package_info().version.to_string(),
         "settings": settings, "peers": peers, "selected": selected
     })
@@ -426,17 +457,28 @@ fn open_project(handle: AppHandle) -> Result<(), String> {
     handle.opener().open_url(PROJECT_URL, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// `code`: the one picked for an incoming pairing; a wrong pick refuses it.
 #[tauri::command]
-fn answer(app: State<App>, prompt: u64, ok: bool) {
-    if let Some(reply) = app.prompts.lock().unwrap().remove(&prompt) {
-        let _ = reply.send(ok);
+fn answer(app: State<App>, prompt: u64, ok: bool, code: Option<String>) {
+    if let Some(p) = app.prompts.lock().unwrap().remove(&prompt) {
+        let ok = ok && (p.code.is_none() || p.code == code);
+        let _ = p.reply.send(ok);
+    }
+}
+
+#[tauri::command]
+fn allow_pairing(app: State<App>, on: bool) {
+    if on {
+        app.node.allow_pairing(PAIRING_WINDOW);
+    } else {
+        app.node.close_pairing();
     }
 }
 
 #[tauri::command]
 async fn pair(app: State<'_, App>, fingerprint: String) -> Result<(), String> {
     let addrs = app.addrs(&fingerprint);
-    app.node.pair(&addrs).await.map(|_| ()).map_err(|e| format!("{e:#}"))
+    app.node.pair(&addrs, Some(&fingerprint)).await.map(|_| ()).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -446,7 +488,7 @@ async fn pair_address(app: State<'_, App>, address: String) -> Result<(), String
         .parse()
         .or_else(|_| format!("{a}:{}", settings::DEFAULT_PORT).parse())
         .map_err(|_| "Enter an address like 192.168.1.20".to_string())?;
-    let fp = app.node.pair(&[addr]).await.map_err(|e| format!("{e:#}"))?;
+    let fp = app.node.pair(&[addr], None).await.map_err(|e| format!("{e:#}"))?;
     let mut manual = app.manual.lock().unwrap();
     manual.insert(fp, addr);
     let _ = std::fs::write(&app.manual_file, serde_json::to_vec(&*manual).unwrap_or_default());
@@ -461,7 +503,7 @@ fn unpair(app: State<App>, fingerprint: String) -> Result<(), String> {
         s.favorites.remove(&fingerprint);
         Ok(())
     })?;
-    app.node.trust.remove(&fingerprint).map_err(|e| e.to_string())
+    app.node.unpair(&fingerprint).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -657,7 +699,7 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
-            state, answer, pair, pair_address, unpair, pick, remove_selected, send, cancel, set_visible, open_folder,
+            state, answer, allow_pairing, pair, pair_address, unpair, pick, remove_selected, send, cancel, set_visible, open_folder,
             set, tray_labels, favorite, choose_folder, reset_folder, server, history, history_open, history_remove,
             open_project
         ])

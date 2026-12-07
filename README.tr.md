@@ -5,8 +5,8 @@
 Aynı Wi-Fi/yerel ağdaki cihazlar arasında dosya ve klasörleri **orijinal haliyle**
 (sıkıştırmadan, yeniden kodlamadan) doğrudan aktarır. İnternet, sunucu ya da hesap yoktur.
 
-Her aktarım şifrelidir ve size yalnızca 6 haneli kodu karşılaştırarak eşleştiğiniz cihazlar
-dosya gönderebilir.
+Her aktarım şifrelidir ve size yalnızca 6 haneli kodla eşleştiğiniz cihazlar dosya
+gönderebilir.
 
 ## Durum
 
@@ -25,26 +25,27 @@ Arayüz Türkçe ve İngilizcedir.
 Kurulum dosyaları bu deponun **Releases** sayfasında yayımlanır; `SHA256SUMS.txt` ile
 doğrulayın.
 
-**Windows:** `PairSend_0.2.0_x64-setup.exe` dosyasını çalıştırın. Program imzalı olmadığı için
+**Windows:** `PairSend_0.3.0_x64-setup.exe` dosyasını çalıştırın. Program imzalı olmadığı için
 Windows uyarırsa "Ek bilgi → Yine de çalıştır" deyin. İlk açılışta güvenlik duvarı sorarsa
 **özel ağlar** için izin verin (Wi-Fi'ınız Windows'ta "Özel ağ" olmalı).
 
-**Android:** `PairSend_0.2.0_android.apk` dosyasını telefona indirip açın, o kaynaktan kuruluma izin
+**Android:** `PairSend_0.3.0_android.apk` dosyasını telefona indirip açın, o kaynaktan kuruluma izin
 verin. Android 17 ve üzerinde sorulan yerel ağ iznini verin. Aktarım sırasında uygulama açık kalsın. Deneme sürümleri tek kullanımlık anahtarla imzalanır:
 yenisini kurmadan önce eskisini kaldırın.
 
-**Linux (Ubuntu 22.04+):** `sudo apt install ./PairSend_0.2.0_amd64.deb`
+**Linux (Ubuntu 22.04+):** `sudo apt install ./PairSend_0.3.0_amd64.deb`
 Güvenlik duvarı açıksa `53530/tcp` ve `53530/udp` portlarına yerel ağdan izin verin.
 
 ## Kullanım
 
 1. İki cihazda da PairSend'i açın.
-2. Birinde diğerinin yanındaki **Eşleştir**'e basın. İki ekranda **aynı 6 haneli kod**
-   görünüyorsa ikisinde de onaylayın. Bu işlem cihaz başına bir kez yapılır.
+2. Birinci cihazda **Yeni cihazın eşleşmesine izin ver**'e basın. İkinci cihazda onun yanındaki
+   **Eşleştir**'e basın: 6 haneli bir kod görünür. Bu kodu birinci cihazda seçin, sonra ikincide
+   onaylayın. Bu işlem cihaz başına bir kez yapılır.
 3. Dosyaları ekleyin (veya sürükleyin), **Gönder**'e basın, karşı tarafta **Kabul et** deyin.
 
 Gelen dosyalar doğrudan `İndirilenler` (Android'de `Download`) klasörüne kaydedilir; var
-olan dosyanın üzerine yazılmaz. Android'de gönderirken yalnızca dosya seçilebilir, klasör seçilemez.
+olan dosyanın üzerine yazılmaz, gelen klasör her zaman yeni oluşturulur. Android'de gönderirken yalnızca dosya seçilebilir, klasör seçilemez.
 Cihaz görünmüyorsa "Cihaz görünmüyor mu?" altından IP adresiyle eşleştirin.
 
 ## Ekranlar
@@ -56,8 +57,12 @@ Cihaz görünmüyorsa "Cihaz görünmüyor mu?" altından IP adresiyle eşleşti
   başlatma (bilgisayarlar); hızlı kaydet, kayıt klasörü, otomatik bitir, geçmiş; sunucu,
   görünürlük, cihaz adı ve port.
 
-Her aktarım onay ister. **Hızlı kaydet** (varsayılan olarak kapalı) bu soruyu tüm eşleşmiş
-cihazlar için ya da yalnızca ★ ile işaretledikleriniz için kaldırır.
+Her aktarım onay ister. **Hızlı kaydet** (varsayılan olarak kapalı) bu soruyu resim, video,
+belge ve arşivler için kaldırır; tüm eşleşmiş cihazlarda ya da yalnızca ★ ile
+işaretlediklerinizde. Programlar ve diğer dosyalar her zaman sorulur.
+
+**Ortak Wi-Fi'da** (kafe, otel, okul): orada eşleştirmeyi açmayın; aktarım yapmıyorsanız
+Ayarlar → Ağ altından **Durdur**'a basın.
 
 ## Derleme
 

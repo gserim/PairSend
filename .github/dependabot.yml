@@ -1,0 +1,16 @@
+# Proposes updates for the libraries and build tools PairSend is made with.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories: ["/", "/app/src-tauri"]
+    schedule: { interval: monthly }
+    groups:
+      libraries: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /app
+    schedule: { interval: monthly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ["*"] }

@@ -59,6 +59,10 @@
       <div class="head"><h2 data-t="devices"></h2></div>
       <ul id="peers"></ul>
       <p id="nopeers" class="muted" data-t="searching"></p>
+      <div class="pairing">
+        <button id="pairingToggle"></button>
+        <p id="pairingHint" class="muted"></p>
+      </div>
       <details>
         <summary data-t="notShowing"></summary>
         <p class="muted"><span data-t="typeAddress"></span> <b id="myaddr"></b></p>
@@ -170,6 +174,8 @@
     <h2 id="pTitle"></h2>
     <p id="pText"></p>
     <div id="pCode" class="code"></div>
+    <div id="pChoices" class="choices"></div>
+    <p id="pWarn" class="warn" hidden></p>
     <ul id="pFiles"></ul>
     <div class="row end">
       <button id="pNo" data-t="decline"></button>

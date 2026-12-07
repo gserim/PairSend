@@ -63,8 +63,13 @@ function applyLanguage() {
 let last = "";
 async function refresh(force) {
   const next = await invoke("state");
-  const snapshot = JSON.stringify(next);
-  if (snapshot === last && !force) return;
+  // The countdown is painted on its own, so that it does not redraw the lists.
+  const snapshot = JSON.stringify({ ...next, pairingSeconds: next.pairingSeconds > 0 });
+  if (snapshot === last && !force) {
+    s.pairingSeconds = next.pairingSeconds;
+    paintPairing();
+    return;
+  }
   last = snapshot;
   s = next;
   applyLook();
@@ -74,7 +79,16 @@ async function refresh(force) {
   paintSettings();
 }
 
+function paintPairing() {
+  const left = s.pairingSeconds;
+  $("pairingToggle").textContent = t(left ? "pairingClose" : "pairingOpen");
+  $("pairingToggle").disabled = !s.running;
+  const time = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  $("pairingHint").textContent = left ? t("pairingOn", { time }) : t("pairingOff");
+}
+
 function paintHome() {
+  paintPairing();
   $("name").textContent = s.name;
   // Phones have no folder picker, drag and drop, or "open folder".
   $("addFolder").hidden = $("openFolder").hidden = s.mobile;
@@ -258,19 +272,37 @@ function showNext() {
   current = queue.shift();
   const e = current;
   const pairing = e.type === "pair";
+  const pick = pairing && e.incoming;
   $("pTitle").textContent = t(pairing ? "pairTitle" : "offerTitle");
   $("pText").textContent = pairing
-    ? t("pairText", { name: e.name })
+    ? t(pick ? "pairPick" : "pairShow", { name: e.name })
     : t("offerText", { from: e.from, count: e.count, total: size(e.total) });
-  $("pCode").textContent = pairing ? e.code : "";
-  $("pFiles").replaceChildren(...(pairing ? [] : e.files.map((f) => el("li", { textContent: `${f.path} — ${size(f.size)}` }))));
+  $("pCode").textContent = pairing && !pick ? e.code : "";
+  $("pChoices").replaceChildren(...(pick ? e.choices.map((code) =>
+    el("button", { textContent: code, onclick: () => respond(true, code) })) : []));
+  $("pWarn").hidden = pairing || !e.programs;
+  if (!$("pWarn").hidden) $("pWarn").textContent = t("programWarning", { n: e.programs });
+  $("pFiles").replaceChildren(...(pairing ? [] : e.files.map((f) =>
+    el("li", { className: f.program ? "program" : "", textContent: `${f.path} — ${size(f.size)}` }))));
   if (!pairing && e.count > e.files.length) $("pFiles").append(el("li", { textContent: t("more", { n: e.count - e.files.length }) }));
-  $("pYes").textContent = t(pairing ? "codesMatch" : "accept");
-  $("pNo").disabled = $("pYes").disabled = false;
+  $("pYes").hidden = pick;
+  $("pYes").textContent = t(pairing ? "codeSelected" : "accept");
+  $("pNo").disabled = false;
+  holdBack();
   $("sheet").close();
   $("prompt").showModal();
   // Yanlışlıkla Enter'a basmak onaylamasın.
   $("pNo").focus();
+}
+
+// A question that appears under a finger or a double click must not be accepted
+// by accident: approving becomes possible after a moment.
+let holdTimer;
+function holdBack() {
+  const buttons = [$("pYes"), ...$("pChoices").children];
+  buttons.forEach((b) => (b.disabled = true));
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => buttons.forEach((b) => (b.disabled = false)), 1200);
 }
 
 function closeCurrent() {
@@ -279,8 +311,8 @@ function closeCurrent() {
   showNext();
 }
 
-function respond(ok) {
-  invoke("answer", { prompt: current.prompt, ok });
+function respond(ok, code = null) {
+  invoke("answer", { prompt: current.prompt, ok, code });
   closeCurrent();
 }
 $("pYes").onclick = () => respond(true);
@@ -363,6 +395,7 @@ async function server(on) {
   await call("server", { on });
 }
 
+$("pairingToggle").onclick = () => call("allow_pairing", { on: !s.pairingSeconds });
 $("addFiles").onclick = () => call("pick", { folder: false });
 $("addFolder").onclick = () => call("pick", { folder: true });
 $("clear").onclick = () => call("remove_selected", { index: null });
