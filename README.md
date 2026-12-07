@@ -13,9 +13,9 @@ can send to you.
 | Platform | Status |
 |---|---|
 | Linux | Built; pairing, sending and receiving tested from the interface |
-| Windows | Built; **not yet tried on a real Windows machine** |
+| Windows | Built by GitHub; early testing |
 | macOS | Build configured, not yet run |
-| Android 7+ | APK built by GitHub; **not yet tried on a phone** |
+| Android 7+ | APK built by GitHub; early testing |
 | iOS | Postponed |
 
 The interface is available in English and Turkish.
@@ -25,16 +25,16 @@ The interface is available in English and Turkish.
 Installers are published on this repository's **Releases** page; check them against
 `SHA256SUMS.txt`.
 
-**Windows:** run `PairSend_0.1.0_x64-setup.exe`. The program is not code-signed, so if Windows
+**Windows:** run `PairSend_0.2.0_x64-setup.exe`. The program is not code-signed, so if Windows
 warns you, choose "More info → Run anyway". If the firewall asks on first start, allow
 **private networks** (your Wi-Fi must be set to "Private network" in Windows).
 
-**Android:** download `PairSend_0.1.0_android.apk` on the phone, open it and allow installation
+**Android:** download `PairSend_0.2.0_android.apk` on the phone, open it and allow installation
 from that source. On Android 17 or newer, allow the local network permission when asked.
 Keep the app open while transferring. Test builds are signed with a one-off key:
 remove the old version before installing a newer one.
 
-**Linux (Ubuntu 22.04+):** `sudo apt install ./PairSend_0.1.0_amd64.deb`
+**Linux (Ubuntu 22.04+):** `sudo apt install ./PairSend_0.2.0_amd64.deb`
 If a firewall is on, allow `53530/tcp` and `53530/udp` from the local network.
 
 ## Use
@@ -44,9 +44,21 @@ If a firewall is on, allow `53530/tcp` and `53530/udp` from the local network.
    both screens, approve on both. This is needed only once per device.
 3. Add (or drag in) files, press **Send**, and press **Accept** on the other side.
 
-Received files are saved to `Downloads/PairSend` (on Android `Download/PairSend`); existing
+Received files are saved straight to your `Downloads` folder (on Android `Download`); existing
 files are never overwritten. On Android only files can be picked for sending, not whole folders.
 If a device does not appear, open "Device not showing up?" and pair by IP address.
+
+## Screens
+
+- **History:** received files with picture previews; open, show in folder, remove from the list.
+  On Android, open the files with the phone's Files app.
+- **Info:** this device's name, IP address, port and identity.
+- **Settings:** theme, color, language, animations; always on top, tray and start at sign-in
+  (computers); quick save, save folder, auto finish, history; server, visibility, device name
+  and port.
+
+Every transfer asks for approval. **Quick save** (off by default) removes that question for all
+paired devices, or only for the ones you mark with ★.
 
 ## Build
 

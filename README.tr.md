@@ -13,9 +13,9 @@ dosya gönderebilir.
 | Platform | Durum |
 |---|---|
 | Linux | Derlendi; arayüzden eşleştirme, gönderme ve alma denendi |
-| Windows | Derlendi; **gerçek Windows'ta henüz denenmedi** |
+| Windows | GitHub'da derleniyor; ilk denemeler sürüyor |
 | macOS | Derleme ayarı hazır, henüz çalıştırılmadı |
-| Android 7+ | APK GitHub'da derleniyor; **henüz bir telefonda denenmedi** |
+| Android 7+ | APK GitHub'da derleniyor; ilk denemeler sürüyor |
 | iOS | Sonraya bırakıldı |
 
 Arayüz Türkçe ve İngilizcedir.
@@ -25,15 +25,15 @@ Arayüz Türkçe ve İngilizcedir.
 Kurulum dosyaları bu deponun **Releases** sayfasında yayımlanır; `SHA256SUMS.txt` ile
 doğrulayın.
 
-**Windows:** `PairSend_0.1.0_x64-setup.exe` dosyasını çalıştırın. Program imzalı olmadığı için
+**Windows:** `PairSend_0.2.0_x64-setup.exe` dosyasını çalıştırın. Program imzalı olmadığı için
 Windows uyarırsa "Ek bilgi → Yine de çalıştır" deyin. İlk açılışta güvenlik duvarı sorarsa
 **özel ağlar** için izin verin (Wi-Fi'ınız Windows'ta "Özel ağ" olmalı).
 
-**Android:** `PairSend_0.1.0_android.apk` dosyasını telefona indirip açın, o kaynaktan kuruluma izin
+**Android:** `PairSend_0.2.0_android.apk` dosyasını telefona indirip açın, o kaynaktan kuruluma izin
 verin. Android 17 ve üzerinde sorulan yerel ağ iznini verin. Aktarım sırasında uygulama açık kalsın. Deneme sürümleri tek kullanımlık anahtarla imzalanır:
 yenisini kurmadan önce eskisini kaldırın.
 
-**Linux (Ubuntu 22.04+):** `sudo apt install ./PairSend_0.1.0_amd64.deb`
+**Linux (Ubuntu 22.04+):** `sudo apt install ./PairSend_0.2.0_amd64.deb`
 Güvenlik duvarı açıksa `53530/tcp` ve `53530/udp` portlarına yerel ağdan izin verin.
 
 ## Kullanım
@@ -43,9 +43,21 @@ Güvenlik duvarı açıksa `53530/tcp` ve `53530/udp` portlarına yerel ağdan i
    görünüyorsa ikisinde de onaylayın. Bu işlem cihaz başına bir kez yapılır.
 3. Dosyaları ekleyin (veya sürükleyin), **Gönder**'e basın, karşı tarafta **Kabul et** deyin.
 
-Gelen dosyalar `İndirilenler/PairSend` (Android'de `Download/PairSend`) klasörüne kaydedilir; var
+Gelen dosyalar doğrudan `İndirilenler` (Android'de `Download`) klasörüne kaydedilir; var
 olan dosyanın üzerine yazılmaz. Android'de gönderirken yalnızca dosya seçilebilir, klasör seçilemez.
 Cihaz görünmüyorsa "Cihaz görünmüyor mu?" altından IP adresiyle eşleştirin.
+
+## Ekranlar
+
+- **Geçmiş:** resim önizlemeli gelen dosya listesi; açma, klasörde gösterme, listeden kaldırma.
+  Android'de dosyalar telefonun Dosyalar uygulamasından açılır.
+- **Bilgi:** bu cihazın adı, IP adresi, portu ve kimliği.
+- **Ayarlar:** tema, renk, dil, animasyonlar; her zaman üstte, sistem tepsisi ve oturum açılışında
+  başlatma (bilgisayarlar); hızlı kaydet, kayıt klasörü, otomatik bitir, geçmiş; sunucu,
+  görünürlük, cihaz adı ve port.
+
+Her aktarım onay ister. **Hızlı kaydet** (varsayılan olarak kapalı) bu soruyu tüm eşleşmiş
+cihazlar için ya da yalnızca ★ ile işaretledikleriniz için kaldırır.
 
 ## Derleme
 
