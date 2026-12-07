@@ -15,7 +15,7 @@ dosya gönderebilir.
 | Linux | Derlendi; arayüzden eşleştirme, gönderme ve alma denendi |
 | Windows | Derlendi; **gerçek Windows'ta henüz denenmedi** |
 | macOS | Derleme ayarı hazır, henüz çalıştırılmadı |
-| Android | Sıradaki aşama (henüz APK yok) |
+| Android 7+ | APK GitHub'da derleniyor; **henüz bir telefonda denenmedi** |
 | iOS | Sonraya bırakıldı |
 
 Arayüz Türkçe ve İngilizcedir.
@@ -29,7 +29,11 @@ doğrulayın.
 Windows uyarırsa "Ek bilgi → Yine de çalıştır" deyin. İlk açılışta güvenlik duvarı sorarsa
 **özel ağlar** için izin verin (Wi-Fi'ınız Windows'ta "Özel ağ" olmalı).
 
-**Linux (Ubuntu 24.04+ / Debian 13+):** `sudo apt install ./PairSend_0.1.0_amd64.deb`
+**Android:** `PairSend_0.1.0_android.apk` dosyasını telefona indirip açın, o kaynaktan kuruluma izin
+verin. Android 17 ve üzerinde sorulan yerel ağ iznini verin. Aktarım sırasında uygulama açık kalsın. Deneme sürümleri tek kullanımlık anahtarla imzalanır:
+yenisini kurmadan önce eskisini kaldırın.
+
+**Linux (Ubuntu 22.04+):** `sudo apt install ./PairSend_0.1.0_amd64.deb`
 Güvenlik duvarı açıksa `53530/tcp` ve `53530/udp` portlarına yerel ağdan izin verin.
 
 ## Kullanım
@@ -39,7 +43,8 @@ Güvenlik duvarı açıksa `53530/tcp` ve `53530/udp` portlarına yerel ağdan i
    görünüyorsa ikisinde de onaylayın. Bu işlem cihaz başına bir kez yapılır.
 3. Dosyaları ekleyin (veya sürükleyin), **Gönder**'e basın, karşı tarafta **Kabul et** deyin.
 
-Gelen dosyalar `İndirilenler/PairSend` klasörüne kaydedilir; var olan dosyanın üzerine yazılmaz.
+Gelen dosyalar `İndirilenler/PairSend` (Android'de `Download/PairSend`) klasörüne kaydedilir; var
+olan dosyanın üzerine yazılmaz. Android'de gönderirken yalnızca dosya seçilebilir, klasör seçilemez.
 Cihaz görünmüyorsa "Cihaz görünmüyor mu?" altından IP adresiyle eşleştirin.
 
 ## Derleme

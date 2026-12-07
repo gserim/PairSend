@@ -15,7 +15,7 @@ can send to you.
 | Linux | Built; pairing, sending and receiving tested from the interface |
 | Windows | Built; **not yet tried on a real Windows machine** |
 | macOS | Build configured, not yet run |
-| Android | Next step (no APK yet) |
+| Android 7+ | APK built by GitHub; **not yet tried on a phone** |
 | iOS | Postponed |
 
 The interface is available in English and Turkish.
@@ -29,7 +29,12 @@ Installers are published on this repository's **Releases** page; check them agai
 warns you, choose "More info → Run anyway". If the firewall asks on first start, allow
 **private networks** (your Wi-Fi must be set to "Private network" in Windows).
 
-**Linux (Ubuntu 24.04+ / Debian 13+):** `sudo apt install ./PairSend_0.1.0_amd64.deb`
+**Android:** download `PairSend_0.1.0_android.apk` on the phone, open it and allow installation
+from that source. On Android 17 or newer, allow the local network permission when asked.
+Keep the app open while transferring. Test builds are signed with a one-off key:
+remove the old version before installing a newer one.
+
+**Linux (Ubuntu 22.04+):** `sudo apt install ./PairSend_0.1.0_amd64.deb`
 If a firewall is on, allow `53530/tcp` and `53530/udp` from the local network.
 
 ## Use
@@ -39,7 +44,8 @@ If a firewall is on, allow `53530/tcp` and `53530/udp` from the local network.
    both screens, approve on both. This is needed only once per device.
 3. Add (or drag in) files, press **Send**, and press **Accept** on the other side.
 
-Received files are saved to `Downloads/PairSend`; existing files are never overwritten.
+Received files are saved to `Downloads/PairSend` (on Android `Download/PairSend`); existing
+files are never overwritten. On Android only files can be picked for sending, not whole folders.
 If a device does not appear, open "Device not showing up?" and pair by IP address.
 
 ## Build
