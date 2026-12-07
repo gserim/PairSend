@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Arayüz yalnızca olay dinleyebilir; dosya sistemine erişimi yoktur.",
+  "windows": ["main"],
+  "permissions": ["core:event:default"]
+}

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aktar</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Aktar</h1>
+      <p class="muted">Bu cihaz: <b id="name"></b></p>
+    </div>
+    <label class="switch"><input type="checkbox" id="visible" checked> Ağda görünür</label>
+  </header>
+
+  <main>
+    <section>
+      <div class="head">
+        <h2>Gönderilecekler</h2>
+        <button id="clear" class="link" hidden>Temizle</button>
+      </div>
+      <ul id="selected"></ul>
+      <p id="drop" class="muted">Dosya veya klasörleri pencereye sürükleyin.</p>
+      <div class="row">
+        <button id="addFiles">Dosya ekle</button>
+        <button id="addFolder">Klasör ekle</button>
+      </div>
+    </section>
+
+    <section>
+      <div class="head"><h2>Cihazlar</h2></div>
+      <ul id="peers"></ul>
+      <p id="nopeers" class="muted">Aranıyor… Diğer cihazda Aktar açık ve aynı ağda olmalı.</p>
+      <details>
+        <summary>Cihaz görünmüyor mu?</summary>
+        <p class="muted">Diğer cihazın adresini yazın. Bu cihazın adresi: <b id="myaddr"></b></p>
+        <form id="manual" class="row">
+          <input id="address" placeholder="192.168.1.20" autocomplete="off">
+          <button>Eşleştir</button>
+        </form>
+      </details>
+    </section>
+
+    <section id="transfersBox" hidden>
+      <div class="head"><h2>Aktarımlar</h2></div>
+      <ul id="transfers"></ul>
+    </section>
+  </main>
+
+  <footer>
+    <span class="muted">Kimlik: <code id="fp"></code></span>
+    <button id="openFolder" class="link">Gelen dosyalar klasörünü aç</button>
+  </footer>
+
+  <div id="toast" role="status" hidden></div>
+
+  <dialog id="prompt">
+    <h2 id="pTitle"></h2>
+    <p id="pText"></p>
+    <div id="pCode" class="code"></div>
+    <ul id="pFiles"></ul>
+    <div class="row end">
+      <button id="pNo">Reddet</button>
+      <button id="pYes" class="primary"></button>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

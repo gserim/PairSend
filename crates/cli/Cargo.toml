@@ -1,0 +1,13 @@
+[package]
+name = "aktar-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "aktar"
+path = "src/main.rs"
+
+[dependencies]
+aktar-core = { path = "../core" }
+anyhow = "1.0.105"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time", "sync", "signal"] }
