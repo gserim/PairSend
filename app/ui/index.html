@@ -8,20 +8,40 @@
 </head>
 <body>
   <header>
-    <div>
-      <h1>PairSend</h1>
-      <p class="muted"><span data-t="thisDevice"></span> <b id="name"></b></p>
+    <button id="back" class="icon" hidden>
+      <svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    </button>
+    <div class="grow">
+      <h1 id="title">PairSend</h1>
+      <p id="subtitle" class="muted"><span data-t="thisDevice"></span> <b id="name"></b></p>
     </div>
-    <div class="row">
-      <label class="switch"><input type="checkbox" id="visible" checked> <span data-t="visible"></span></label>
-      <select id="lang">
-        <option value="en">English</option>
-        <option value="tr">Türkçe</option>
-      </select>
-    </div>
+    <nav id="nav">
+      <button class="nav" id="goHistory">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.700M3 4v5h5M12 7v5l3 2"/></svg>
+        <span data-t="history"></span>
+      </button>
+      <button class="nav" id="goInfo">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.500v.1"/></svg>
+        <span data-t="info"></span>
+      </button>
+      <button class="nav" id="goSettings">
+        <svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></svg>
+        <span data-t="settings"></span>
+      </button>
+    </nav>
   </header>
 
-  <main>
+  <!-- ── Send ── -->
+  <main id="view-home" class="view">
+    <div id="stopped" class="notice" hidden>
+      <span class="grow" data-t="stoppedNotice"></span>
+      <button id="startAgain" data-t="start"></button>
+    </div>
+    <div id="quickNotice" class="notice" hidden>
+      <span class="grow" id="quickText"></span>
+      <button id="quickOff" data-t="turnOff"></button>
+    </div>
+
     <section>
       <div class="head">
         <h2 data-t="toSend"></h2>
@@ -55,13 +75,96 @@
     </section>
   </main>
 
-  <footer>
-    <span class="muted"><span data-t="identity"></span> <code id="fp"></code></span>
-    <button id="openFolder" class="link" data-t="openFolder"></button>
-    <span id="savedTo" class="muted" data-t="savedTo" hidden></span>
-  </footer>
+  <!-- ── History ── -->
+  <main id="view-history" class="view" hidden>
+    <div class="row center">
+      <button id="openFolder" data-t="openFolder"></button>
+      <button id="clearHistory" data-t="clearHistory"></button>
+    </div>
+    <p id="phoneHint" class="muted center" data-t="phoneFiles" hidden></p>
+    <p id="historyOff" class="muted center" data-t="historyOff" hidden></p>
+    <p id="historyEmpty" class="muted center" data-t="historyEmpty" hidden></p>
+    <ul id="entries"></ul>
+  </main>
 
+  <!-- ── Settings ── -->
+  <main id="view-settings" class="view" hidden>
+    <section>
+      <h2 data-t="general"></h2>
+      <label class="setting"><span data-t="theme"></span>
+        <select data-key="theme">
+          <option value="system" data-t="system"></option>
+          <option value="light" data-t="light"></option>
+          <option value="dark" data-t="dark"></option>
+        </select>
+      </label>
+      <label class="setting"><span data-t="color"></span>
+        <select data-key="color">
+          <option value="teal">PairSend</option>
+          <option value="blue" data-t="blue"></option>
+          <option value="purple" data-t="purple"></option>
+          <option value="orange" data-t="orange"></option>
+          <option value="green" data-t="green"></option>
+        </select>
+      </label>
+      <label class="setting"><span data-t="language"></span>
+        <select data-key="language">
+          <option value="system" data-t="system"></option>
+          <option value="tr">Türkçe</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <label class="setting desktop"><span data-t="alwaysOnTop"></span><input type="checkbox" class="toggle" data-key="alwaysOnTop"></label>
+      <label class="setting desktop"><span data-t="closeToTray"></span><input type="checkbox" class="toggle" data-key="closeToTray"></label>
+      <label class="setting desktop"><span data-t="autostart"></span><input type="checkbox" class="toggle" data-key="autostart"></label>
+      <label class="setting"><span data-t="animations"></span><input type="checkbox" class="toggle" data-key="animations"></label>
+    </section>
+
+    <section>
+      <h2 data-t="receiving"></h2>
+      <label class="setting"><span><span data-t="quickSave"></span><small data-t="quickSaveHint"></small></span><input type="checkbox" class="toggle" data-key="quickSave"></label>
+      <label class="setting"><span><span data-t="quickFavorites"></span><small data-t="quickFavoritesHint"></small></span><input type="checkbox" class="toggle" data-key="quickSaveFavorites"></label>
+      <div class="setting"><span><span data-t="folderSetting"></span><small id="folderPath"></small></span>
+        <span class="row">
+          <button id="resetFolder" class="link" data-t="useDownloads" hidden></button>
+          <button id="chooseFolder" class="desktop" data-t="change"></button>
+        </span>
+      </div>
+      <label class="setting"><span><span data-t="autoFinish"></span><small data-t="autoFinishHint"></small></span><input type="checkbox" class="toggle" data-key="autoFinish"></label>
+      <label class="setting"><span data-t="saveHistory"></span><input type="checkbox" class="toggle" data-key="saveHistory"></label>
+    </section>
+
+    <section>
+      <h2 data-t="network"></h2>
+      <div class="setting"><span><span data-t="serverLabel"></span><small id="serverState"></small></span>
+        <span class="row">
+          <button id="serverRestart" class="icon boxed"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.500-5.800M20 4v5h-5"/></svg></button>
+          <button id="serverStop" class="icon boxed"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+        </span>
+      </div>
+      <label class="setting"><span><span data-t="visible"></span><small data-t="visibleHint"></small></span><input type="checkbox" class="toggle" id="visible"></label>
+      <label class="setting"><span><span data-t="deviceName"></span><small data-t="deviceNameHint"></small></span><input type="text" data-key="deviceName" maxlength="40" autocomplete="off"></label>
+      <label class="setting advanced"><span><span data-t="port"></span><small data-t="portHint"></small></span><input type="number" data-key="port" min="1024" max="65535"></label>
+      <div class="setting advanced"><span><span data-t="identity"></span><small><code id="fp"></code></small></span></div>
+    </section>
+
+    <section>
+      <h2 data-t="other"></h2>
+      <div class="setting"><span data-t="about"></span><button id="aboutOpen" data-t="open"></button></div>
+      <div class="setting"><span data-t="privacy"></span><button id="privacyOpen" data-t="open"></button></div>
+    </section>
+
+    <label class="row end muted"><span data-t="advanced"></span> <input type="checkbox" id="advanced"></label>
+  </main>
+
+  <div id="menu" class="menu" hidden></div>
   <div id="toast" role="status" hidden></div>
+
+  <dialog id="sheet">
+    <h2 id="sTitle"></h2>
+    <div id="sBody"></div>
+    <div id="sButtons" class="row end"></div>
+  </dialog>
 
   <dialog id="prompt">
     <h2 id="pTitle"></h2>

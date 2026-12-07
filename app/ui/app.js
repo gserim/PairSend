@@ -29,32 +29,69 @@ function toast(text) {
 async function call(command, args) {
   try { await invoke(command, args); }
   catch (e) { toast(errorText(e)); }
-  refresh();
+  await refresh(true);
+}
+
+// ── Görünüm ──
+const darkScheme = matchMedia("(prefers-color-scheme: dark)");
+let s = null; // son durum
+
+function applyLook() {
+  const root = document.documentElement;
+  const theme = s.settings.theme;
+  root.dataset.theme = theme === "system" ? (darkScheme.matches ? "dark" : "light") : theme;
+  root.dataset.color = s.settings.color;
+  root.dataset.animations = s.settings.animations ? "on" : "off";
+}
+darkScheme.addEventListener("change", () => s && applyLook());
+
+let appliedLanguage = null;
+function applyLanguage() {
+  if (s.settings.language === appliedLanguage) return;
+  appliedLanguage = s.settings.language;
+  setLanguage(appliedLanguage);
+  for (const [id, key] of [["back", "back"], ["serverRestart", "restart"], ["serverStop", "stop"]]) {
+    $(id).title = t(key);
+    $(id).setAttribute("aria-label", t(key));
+  }
+  rows.forEach(paintRow);
+  showView();
+  invoke("tray_labels", { open: t("trayOpen"), quit: t("trayQuit") }).catch((e) => console.warn(e));
 }
 
 // Liste yalnızca değişince yeniden çizilir; yoksa tıklamalar kaybolur.
 let last = "";
-async function refresh() {
-  const s = await invoke("state");
-  const snapshot = JSON.stringify(s);
-  if (snapshot === last) return;
+async function refresh(force) {
+  const next = await invoke("state");
+  const snapshot = JSON.stringify(next);
+  if (snapshot === last && !force) return;
   last = snapshot;
+  s = next;
+  applyLook();
+  applyLanguage();
+  document.body.classList.toggle("mobile", s.mobile);
+  paintHome();
+  paintSettings();
+}
 
+function paintHome() {
   $("name").textContent = s.name;
   // Phones have no folder picker, drag and drop, or "open folder".
   $("addFolder").hidden = $("openFolder").hidden = s.mobile;
-  $("savedTo").hidden = !s.mobile;
+  $("phoneHint").hidden = !s.mobile;
   $("drop").textContent = t(s.mobile ? "dropPhone" : "drop");
-  $("fp").textContent = s.fingerprint.slice(0, 16);
-  $("visible").checked = s.visible;
   $("myaddr").textContent = s.ips.map((ip) => (s.port === 53530 ? ip : `${ip}:${s.port}`)).join(", ") || t("noNetwork");
+
+  $("stopped").hidden = s.running;
+  $("quickNotice").hidden = !s.settings.quickSave && !s.settings.quickSaveFavorites;
+  $("quickText").textContent = t(s.settings.quickSave ? "quickOnAll" : "quickOnFavorites");
 
   $("selected").replaceChildren(...s.selected.map((f, index) =>
     el("li", { className: "item" },
       el("span", { className: "grow", textContent: f.dir ? `📁 ${f.name}` : f.name }),
       el("span", { className: "muted", textContent: f.dir ? t("folder") : size(f.size) }),
       el("button", { className: "link", textContent: t("remove"), onclick: () => call("remove_selected", { index }) }))));
-  $("clear").hidden = $("selected").children.length === 0;
+  $("clear").hidden = s.selected.length === 0;
   $("drop").hidden = s.selected.length > 0;
 
   $("nopeers").hidden = s.peers.length > 0;
@@ -66,7 +103,14 @@ async function refresh() {
     const row = el("li", { className: "item" },
       el("span", { className: "grow" }, el("b", { textContent: p.name }), el("div", { className: "muted", textContent: status })));
     if (p.paired) {
+      const star = el("button", {
+        className: "icon star", textContent: p.favorite ? "★" : "☆", title: t("favorite"),
+        onclick: () => call("favorite", { ...args, on: !p.favorite }),
+      });
+      star.setAttribute("aria-pressed", p.favorite);
+      star.setAttribute("aria-label", t("favorite"));
       row.append(
+        star,
         el("button", { className: "link", textContent: t("unpair"), onclick: () => call("unpair", args) }),
         el("button", { className: "primary", textContent: t("send"), disabled: !reachable || !s.selected.length, onclick: () => call("send", args) }));
     } else {
@@ -75,6 +119,135 @@ async function refresh() {
     return row;
   }));
 }
+
+function paintSettings() {
+  for (const input of document.querySelectorAll("[data-key]")) {
+    const key = input.dataset.key;
+    const value = key === "autostart" ? s.autostart
+      : key === "deviceName" ? s.name
+      : s.settings[key];
+    if (input.type === "checkbox") input.checked = value;
+    // Yazılmakta olan kutunun üzerine yazma.
+    else if (input !== document.activeElement) input.value = value;
+  }
+  $("visible").checked = s.visible;
+  $("fp").textContent = s.fingerprint;
+  $("folderPath").textContent = s.folder;
+  $("resetFolder").hidden = !s.settings.downloadDir;
+  $("serverState").textContent = s.running ? t("running", { port: s.port }) : t("stoppedState");
+  $("serverStop").disabled = !s.running;
+  $("historyOff").hidden = s.settings.saveHistory;
+}
+
+for (const input of document.querySelectorAll("[data-key]")) {
+  input.addEventListener("change", () => {
+    const value = input.type === "checkbox" ? input.checked
+      : input.type === "number" ? Number(input.value)
+      : input.value;
+    input.blur();
+    call("set", { key: input.dataset.key, value });
+  });
+}
+
+// ── Sayfalar (adres çubuğundaki #… sayesinde telefonun geri tuşu da çalışır) ──
+const VIEWS = { "": "home", "#history": "history", "#settings": "settings" };
+let view = "home";
+
+function showView() {
+  view = VIEWS[location.hash] || "home";
+  for (const name of Object.values(VIEWS)) $(`view-${name}`).hidden = name !== view;
+  const home = view === "home";
+  $("back").hidden = home;
+  $("subtitle").hidden = $("nav").hidden = !home;
+  $("title").textContent = home ? "PairSend" : t(view);
+  $("menu").hidden = true;
+  if (view === "history") loadHistory();
+}
+addEventListener("hashchange", () => { showView(); scrollTo(0, 0); });
+
+$("goHistory").onclick = () => (location.hash = "history");
+$("goSettings").onclick = () => (location.hash = "settings");
+$("back").onclick = () => history.back();
+
+// ── Geçmiş ──
+let entries = [];
+
+async function loadHistory() {
+  entries = await invoke("history");
+  paintHistory();
+}
+
+function paintHistory() {
+  $("historyEmpty").hidden = entries.length > 0;
+  $("clearHistory").hidden = entries.length === 0;
+  const locale = lang === "tr" ? "tr-TR" : "en-US";
+  $("entries").replaceChildren(...entries.map((e) => {
+    const name = e.name || "?";
+    const picture = e.thumb ? el("img", { src: e.thumb, alt: "" })
+      : el("span", { className: "kind", textContent: name.includes(".") ? name.split(".").pop().slice(0, 4) : "·" });
+    const when = new Date(e.time * 1000).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
+    const details = [when, size(e.size), e.from, ...(e.exists ? [] : [t("fileGone")])].join(" · ");
+    const open = el("button", {
+      className: "open",
+      onclick: () => (s.mobile ? undefined : openEntry(e, false)),
+    }, picture, el("span", { className: "grow" }, el("div", { textContent: name }), el("div", { className: "muted", textContent: details })));
+    const more = el("button", { className: "icon", textContent: "⋮", title: t("more_actions"), onclick: (ev) => showMenu(ev, e) });
+    more.setAttribute("aria-label", t("more_actions"));
+    return el("li", { className: e.exists ? "entry" : "entry gone" }, open, more);
+  }));
+}
+
+function openEntry(e, reveal) {
+  call("history_open", { id: e.id, reveal });
+}
+
+function showMenu(ev, e) {
+  ev.stopPropagation();
+  const item = (key, action) => el("button", { textContent: t(key), onclick: () => { $("menu").hidden = true; action(); } });
+  const actions = [];
+  if (!s.mobile && e.exists) {
+    if (e.canOpen) actions.push(item("openFile", () => openEntry(e, false)));
+    actions.push(item("showInFolder", () => openEntry(e, true)));
+  }
+  actions.push(item("removeEntry", async () => { await call("history_remove", { id: e.id }); loadHistory(); }));
+  $("menu").replaceChildren(...actions);
+  $("menu").hidden = false;
+  const button = ev.currentTarget.getBoundingClientRect();
+  const menu = $("menu").getBoundingClientRect();
+  $("menu").style.left = `${Math.max(8, button.right - menu.width)}px`;
+  $("menu").style.top = `${button.bottom + menu.height > innerHeight ? button.top - menu.height : button.bottom}px`;
+}
+document.addEventListener("click", () => ($("menu").hidden = true));
+addEventListener("scroll", () => ($("menu").hidden = true));
+
+// ── Bilgi pencereleri ──
+function sheet(title, body, buttons = []) {
+  $("sTitle").textContent = title;
+  $("sBody").replaceChildren(...body);
+  $("sButtons").replaceChildren(
+    el("button", { textContent: t("close"), onclick: () => $("sheet").close() }),
+    ...buttons);
+  $("sheet").showModal();
+}
+
+$("goInfo").onclick = async () => {
+  await refresh();
+  const pairs = [
+    [t("deviceName"), s.name],
+    [t("address"), s.ips.join(", ") || t("noNetwork")],
+    [t("port"), s.running ? String(s.port) : t("stoppedState")],
+    [t("identity"), s.fingerprint.slice(0, 16)],
+  ];
+  sheet(t("info"), [el("dl", {}, ...pairs.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]))]);
+};
+$("aboutOpen").onclick = () => sheet(t("about"), [el("p", { textContent: t("aboutText", { version: s.version }) })],
+  [el("button", { className: "primary", textContent: "GitHub", onclick: () => call("open_project") })]);
+$("privacyOpen").onclick = () => sheet(t("privacy"), [el("p", { textContent: t("privacyText") })]);
+$("clearHistory").onclick = () => sheet(t("clearHistory"), [el("p", { textContent: t("clearHistoryText") })],
+  [el("button", {
+    className: "primary", textContent: t("clearHistory"),
+    onclick: async () => { $("sheet").close(); await call("history_remove", { id: null }); loadHistory(); },
+  })]);
 
 // ── Onay pencereleri (sırayla gösterilir) ──
 const queue = [];
@@ -94,6 +267,7 @@ function showNext() {
   if (!pairing && e.count > e.files.length) $("pFiles").append(el("li", { textContent: t("more", { n: e.count - e.files.length }) }));
   $("pYes").textContent = t(pairing ? "codesMatch" : "accept");
   $("pNo").disabled = $("pYes").disabled = false;
+  $("sheet").close();
   $("prompt").showModal();
   // Yanlışlıkla Enter'a basmak onaylamasın.
   $("pNo").focus();
@@ -146,12 +320,19 @@ function updateRow(e) {
       bar: el("progress", { max: 1, value: 0 }),
       stop: el("button", { className: "link", onclick: () => call("cancel", { id: e.id }) }),
     };
-    $("transfers").prepend(el("li", { className: "item" }, el("span", { className: "grow" }, row.title, row.info), row.stop, row.bar));
+    row.item = el("li", { className: "item" }, el("span", { className: "grow" }, row.title, row.info), row.stop, row.bar);
+    $("transfers").prepend(row.item);
     $("transfersBox").hidden = false;
     rows.set(e.id, row);
   }
   row.event = e;
   paintRow(row);
+}
+
+function removeRow(id) {
+  rows.get(id)?.item.remove();
+  rows.delete(id);
+  $("transfersBox").hidden = rows.size === 0;
 }
 
 listen("pairsend", ({ payload: e }) => {
@@ -166,27 +347,47 @@ listen("pairsend", ({ payload: e }) => {
   } else if (e.type === "finished") {
     dismiss((p) => p.type === "offer" && p.id === e.id);
     updateRow(e);
+    if (e.incoming && !e.error && s?.settings.autoFinish) setTimeout(() => removeRow(e.id), 3000);
+  } else if (e.type === "autoAccepted") {
+    toast(t("autoAccepted", { from: e.from, count: e.count }));
+  } else if (e.type === "history") {
+    if (view === "history") loadHistory();
+    return;
   }
   refresh();
 });
+
+async function server(on) {
+  // Durdurulunca yanıt bekleyen gelen istekler de düşer.
+  dismiss((p) => p.type === "offer" || (p.type === "pair" && p.incoming));
+  await call("server", { on });
+}
 
 $("addFiles").onclick = () => call("pick", { folder: false });
 $("addFolder").onclick = () => call("pick", { folder: true });
 $("clear").onclick = () => call("remove_selected", { index: null });
 $("openFolder").onclick = () => call("open_folder");
+$("chooseFolder").onclick = () => call("choose_folder");
+$("resetFolder").onclick = () => call("reset_folder");
+$("serverRestart").onclick = () => server(true);
+$("serverStop").onclick = () => server(false);
+$("startAgain").onclick = () => server(true);
+$("quickOff").onclick = async () => {
+  await call("set", { key: "quickSave", value: false });
+  await call("set", { key: "quickSaveFavorites", value: false });
+};
 $("visible").onchange = (ev) => call("set_visible", { visible: ev.target.checked });
 $("manual").onsubmit = (ev) => {
   ev.preventDefault();
   call("pair_address", { address: $("address").value });
 };
 
-$("lang").onchange = (ev) => {
-  setLanguage(ev.target.value);
-  rows.forEach(paintRow);
-  last = "";
-  refresh();
+$("advanced").onchange = (ev) => {
+  document.body.classList.toggle("show-advanced", ev.target.checked);
+  try { localStorage.setItem("advanced", ev.target.checked ? "1" : ""); } catch {}
 };
+try { $("advanced").checked = !!localStorage.getItem("advanced"); } catch {}
+document.body.classList.toggle("show-advanced", $("advanced").checked);
 
-setLanguage(lang);
 refresh();
-setInterval(refresh, 1500);
+setInterval(() => refresh(), 1500);
