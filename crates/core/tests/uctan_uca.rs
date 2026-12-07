@@ -314,3 +314,73 @@ async fn reddedilen_eslesme_hemen_tekrar_denenemez() {
     let err = a.node.pair(&b.addr()).await.unwrap_err();
     assert!(err.to_string().contains("try again"), "{err}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kayit_olayi_dosyanin_yerini_bildirir_ve_klasor_degistirilebilir() {
+    let (a, mut b) = paired().await;
+    let other = b.dir.path().join("secilen");
+    b.node.set_download_dir(other.clone());
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("foto.jpg"), b"eski").unwrap();
+    let source = a.dir.path().join("foto.jpg");
+    std::fs::write(&source, b"yeni dosya").unwrap();
+    a.node.start_send(b.node.fingerprint().into(), b.addr(), collect_items(&[source]).unwrap());
+    let Event::Offer { fingerprint, reply, .. } = b.next().await else { panic!() };
+    assert_eq!(fingerprint, a.node.fingerprint());
+    reply.send(true).unwrap();
+    let saved = loop {
+        if let Event::Saved { path, size, from, .. } = b.next().await {
+            assert_eq!((size, from.as_str()), (10, "A"));
+            break path;
+        }
+    };
+    // The file already there is left alone.
+    assert_eq!(saved, other.join("foto (1).jpg"));
+    assert_eq!(std::fs::read(other.join("foto.jpg")).unwrap(), b"eski");
+    assert_eq!(std::fs::read(saved).unwrap(), b"yeni dosya");
+    assert!(b.finished().await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn durdurulan_sunucu_baglanti_kabul_etmez_ve_yeniden_baslar() {
+    let (mut a, mut b) = (Dev::new("A").await, Dev::new("B").await);
+    let port = b.node.port();
+    b.node.stop_server().await;
+    assert!(!b.node.running());
+    assert!(a.node.pair(&b.addr()).await.is_err());
+    b.node.start_server(port).await.unwrap();
+    assert!(b.node.running());
+    assert_eq!(b.node.port(), port);
+    pair(&mut a, &mut b, true, true).await.0.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn durdurmak_bekleyen_istegi_ve_gelen_aktarimi_keser() {
+    // Waiting for approval.
+    let mut b = Dev::new("B").await;
+    let (mut s, _d) = raw(&b, vec![meta("a.bin", 5_000_000)]).await;
+    let Event::Offer { reply, .. } = b.next().await else { panic!() };
+    b.node.stop_server().await;
+    assert!(reply.send(true).is_err());
+    assert!(wire::read(&mut s, wire::SMALL).await.is_err());
+
+    // Already receiving.
+    let mut b = Dev::new("B").await;
+    let (mut s, _d) = raw(&b, vec![meta("a.bin", 5_000_000)]).await;
+    b.offer(true).await;
+    assert!(matches!(wire::read(&mut s, wire::SMALL).await.unwrap(), Msg::Accept));
+    s.write_all(&[7; 100_000]).await.unwrap();
+    s.flush().await.unwrap();
+    b.node.stop_server().await;
+    assert!(b.finished().await.unwrap().contains("cancelled"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(tree(&b.inbox()).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn degisen_cihaz_adi_eslesmede_kullanilir() {
+    let (mut a, mut b) = (Dev::new("A").await, Dev::new("B").await);
+    b.node.set_name("Salon bilgisayarı");
+    pair(&mut a, &mut b, true, true).await.0.unwrap();
+    assert_eq!(a.node.trust.name_of(b.node.fingerprint()).as_deref(), Some("Salon bilgisayarı"));
+}
