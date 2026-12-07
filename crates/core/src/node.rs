@@ -15,8 +15,8 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
+        Arc, Mutex, RwLock,
     },
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -24,7 +24,7 @@ use tokio::{
     io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot, Semaphore},
-    task::AbortHandle,
+    task::{AbortHandle, JoinHandle, JoinSet},
     time::timeout,
 };
 use tokio_rustls::{TlsAcceptor, TlsConnector};
@@ -45,7 +45,9 @@ pub enum Event {
     PairRequest { name: String, fingerprint: String, code: String, incoming: bool, reply: oneshot::Sender<bool> },
     PairEnded { fingerprint: String, name: String, error: Option<String> },
     /// Gelen dosya isteği.
-    Offer { id: u64, from: String, files: Vec<FileMeta>, reply: oneshot::Sender<bool> },
+    Offer { id: u64, from: String, fingerprint: String, files: Vec<FileMeta>, reply: oneshot::Sender<bool> },
+    /// One received file passed its integrity check and is in place.
+    Saved { id: u64, from: String, path: PathBuf, size: u64 },
     Progress { id: u64, peer: String, incoming: bool, file: String, done: u64, total: u64 },
     Finished { id: u64, peer: String, incoming: bool, files: usize, error: Option<String> },
 }
@@ -65,9 +67,12 @@ pub struct Node {
     identity: Identity,
     pub trust: TrustStore,
     pub peers: Peers,
-    name: String,
-    port: u16,
-    download_dir: PathBuf,
+    name: RwLock<String>,
+    port: AtomicU16,
+    download_dir: RwLock<PathBuf>,
+    acceptor: TlsAcceptor,
+    /// The task accepting connections; `None` while receiving is stopped.
+    server: Mutex<Option<(oneshot::Sender<()>, JoinHandle<()>)>>,
     events: mpsc::UnboundedSender<Event>,
     visible: AtomicBool,
     next_id: AtomicU64,
@@ -102,19 +107,17 @@ impl Node {
     pub async fn start(cfg: Config) -> Result<(Arc<Node>, mpsc::UnboundedReceiver<Event>)> {
         let identity = Identity::load_or_create(&cfg.config_dir)?;
         let trust = TrustStore::load(cfg.config_dir.join("trusted.json"))?;
-        let listener = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, cfg.port)).await {
-            Ok(l) => l,
-            Err(_) => TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await?,
-        };
         let acceptor = TlsAcceptor::from(tls::server_config(&identity)?);
         let (tx, rx) = mpsc::unbounded_channel();
         let node = Arc::new(Node {
-            port: listener.local_addr()?.port(),
+            port: AtomicU16::new(0),
+            acceptor,
+            server: Mutex::default(),
             identity,
             trust,
             peers: Peers::default(),
-            name: clean_name(&cfg.name),
-            download_dir: cfg.download_dir,
+            name: RwLock::new(clean_name(&cfg.name)),
+            download_dir: RwLock::new(cfg.download_dir),
             events: tx,
             visible: AtomicBool::new(true),
             next_id: AtomicU64::new(1),
@@ -122,7 +125,7 @@ impl Node {
             pair_cooldown: Mutex::default(),
             transfers: Mutex::default(),
         });
-        tokio::spawn(accept_loop(node.clone(), listener, acceptor));
+        node.start_server(cfg.port).await?;
         if cfg.discovery {
             let n = node.clone();
             tokio::spawn(async move {
@@ -134,17 +137,57 @@ impl Node {
         Ok((node, rx))
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
+    pub fn name(&self) -> String {
+        self.name.read().unwrap().clone()
+    }
+    /// Used from the next announcement and connection on. Devices that are already
+    /// paired keep showing the name they stored when pairing.
+    pub fn set_name(&self, name: &str) {
+        *self.name.write().unwrap() = clean_name(name);
     }
     pub fn port(&self) -> u16 {
-        self.port
+        self.port.load(Ordering::Relaxed)
     }
+    pub fn running(&self) -> bool {
+        self.server.lock().unwrap().is_some()
+    }
+
+    /// (Re)starts listening. If `port` is taken, any free port is used instead.
+    pub async fn start_server(self: &Arc<Self>, port: u16) -> Result<()> {
+        self.stop_server().await;
+        let listener = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await {
+            Ok(l) => l,
+            Err(_) => TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await?,
+        };
+        self.port.store(listener.local_addr()?.port(), Ordering::Relaxed);
+        let (stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(accept_loop(self.clone(), listener, self.acceptor.clone(), stopped));
+        // A concurrent start loses its stop signal here and closes by itself.
+        *self.server.lock().unwrap() = Some((stop, task));
+        Ok(())
+    }
+
+    /// Closes the port, drops open requests and cancels incoming transfers.
+    pub async fn stop_server(&self) {
+        let server = self.server.lock().unwrap().take();
+        let Some((stop, task)) = server else { return };
+        let _ = stop.send(());
+        let _ = task.await;
+        let incoming: Vec<u64> =
+            self.transfers.lock().unwrap().iter().filter(|(_, t)| t.2).map(|(id, _)| *id).collect();
+        for id in incoming {
+            self.cancel(id);
+        }
+    }
+
     pub fn fingerprint(&self) -> &str {
         &self.identity.fingerprint
     }
-    pub fn download_dir(&self) -> &Path {
-        &self.download_dir
+    pub fn download_dir(&self) -> PathBuf {
+        self.download_dir.read().unwrap().clone()
+    }
+    pub fn set_download_dir(&self, dir: PathBuf) {
+        *self.download_dir.write().unwrap() = dir;
     }
     pub fn visible(&self) -> bool {
         self.visible.load(Ordering::Relaxed)
@@ -186,7 +229,7 @@ impl Node {
         let mut stream = self.connect(addrs, None).await?;
         let (peer_fp, exporter) = session(stream.get_ref().1)?;
         let nonce: [u8; 32] = rand::random();
-        wire::write(&mut stream, &Msg::Hello { version: wire::VERSION, name: self.name.clone(), intent: Intent::Pair }).await?;
+        wire::write(&mut stream, &Msg::Hello { version: wire::VERSION, name: self.name(), intent: Intent::Pair }).await?;
         // Önce taahhüt: aradaki bir saldırgan kodu eşitleyecek değer seçemez.
         wire::write(&mut stream, &Msg::PairCommit { commit: commitment(&nonce) }).await?;
         let (their_nonce, name) = match timeout(HANDSHAKE, wire::read(&mut stream, wire::SMALL)).await?? {
@@ -212,7 +255,7 @@ impl Node {
             _ => bail!("unexpected message"),
         };
         let nonce: [u8; 32] = rand::random();
-        wire::write(&mut stream, &Msg::PairNonce { nonce: hex::encode(nonce), name: self.name.clone() }).await?;
+        wire::write(&mut stream, &Msg::PairNonce { nonce: hex::encode(nonce), name: self.name() }).await?;
         let their_nonce = match timeout(HANDSHAKE, wire::read(&mut stream, wire::SMALL)).await?? {
             Msg::PairReveal { nonce } => decode32(&nonce)?,
             _ => bail!("unexpected message"),
@@ -308,7 +351,7 @@ impl Node {
         }
         // pin: yalnızca eşleşilen anahtarın sahibi bağlantıyı tamamlayabilir.
         let mut stream = self.connect(addrs, Some(fp.to_string())).await?;
-        wire::write(&mut stream, &Msg::Hello { version: wire::VERSION, name: self.name.clone(), intent: Intent::Send }).await?;
+        wire::write(&mut stream, &Msg::Hello { version: wire::VERSION, name: self.name(), intent: Intent::Send }).await?;
         expect_ok(timeout(HANDSHAKE, wire::read(&mut stream, wire::SMALL)).await??)?;
         let files: Vec<FileMeta> = items.iter().map(|i| i.meta.clone()).collect();
         let total = total_size(&files)?;
@@ -383,12 +426,12 @@ impl Node {
                     return reject(&mut stream, "not paired with this device").await;
                 };
                 wire::write(&mut stream, &Msg::Ready).await?;
-                self.receive(stream, peer).await
+                self.receive(stream, peer, peer_fp).await
             }
         }
     }
 
-    async fn receive<S>(self: Arc<Self>, mut stream: S, peer: String) -> Result<()>
+    async fn receive<S>(self: Arc<Self>, mut stream: S, peer: String, fingerprint: String) -> Result<()>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -413,7 +456,7 @@ impl Node {
 
         let id = self.new_id();
         let (reply, answer) = oneshot::channel();
-        self.emit(Event::Offer { id, from: peer.clone(), files: shown, reply });
+        self.emit(Event::Offer { id, from: peer.clone(), fingerprint, files: shown, reply });
         let accepted = tokio::select! {
             a = timeout(HUMAN, answer) => matches!(a, Ok(Ok(true))),
             // Onaydan önce gönderen susmalı; veri ya da kapanma = vazgeçti.
@@ -449,11 +492,13 @@ impl Node {
         total: u64,
     ) -> Result<()> {
         wire::write(&mut stream, &Msg::Accept).await?;
+        // Changing the folder in the settings does not split a running transfer.
+        let root = self.download_dir();
         let mut progress = Progress::new(self, id, peer.to_string(), true, total);
         let mut buf = vec![0u8; CHUNK];
         for (meta, parts) in files.iter().zip(safe) {
             let (name, dirs) = parts.split_last().context("empty path")?;
-            let dir = paths::prepare_dir(&self.download_dir, dirs)?;
+            let dir = paths::prepare_dir(&root, dirs)?;
             let part = Part(dir.join(format!(".pairsend-{}.part", hex::encode(rand::random::<[u8; 8]>()))));
             let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&part.0).await?;
             let mut hash = Sha256::new();
@@ -484,7 +529,8 @@ impl Node {
                 let _ = std_file.set_times(std::fs::FileTimes::new().set_modified(t));
             }
             drop(std_file);
-            paths::finalize(&part.0, &dir, name)?;
+            let path = paths::finalize(&part.0, &dir, name)?;
+            self.emit(Event::Saved { id, from: peer.to_string(), path, size: meta.size });
             wire::write(&mut stream, &Msg::FileAck { ok: true }).await?;
         }
         let _ = stream.shutdown().await;
@@ -492,10 +538,16 @@ impl Node {
     }
 }
 
-async fn accept_loop(node: Arc<Node>, listener: TcpListener, acceptor: TlsAcceptor) {
+async fn accept_loop(node: Arc<Node>, listener: TcpListener, acceptor: TlsAcceptor, mut stop: oneshot::Receiver<()>) {
     let slots = Arc::new(Semaphore::new(16));
+    let mut connections = JoinSet::new();
     loop {
-        let Ok((tcp, from)) = listener.accept().await else {
+        while connections.try_join_next().is_some() {}
+        let accepted = tokio::select! {
+            _ = &mut stop => break,
+            a = listener.accept() => a,
+        };
+        let Ok((tcp, from)) = accepted else {
             tokio::time::sleep(Duration::from_millis(200)).await;
             continue;
         };
@@ -504,13 +556,16 @@ async fn accept_loop(node: Arc<Node>, listener: TcpListener, acceptor: TlsAccept
         }
         let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
         let (node, acceptor) = (node.clone(), acceptor.clone());
-        tokio::spawn(async move {
+        connections.spawn(async move {
             let _slot = slot;
             if let Err(e) = node.handle(tcp, acceptor).await {
                 eprintln!("{from}: {e:#}");
             }
         });
     }
+    // Close the port, then wait until every open request is gone.
+    drop(listener);
+    connections.shutdown().await;
 }
 
 /// Yarım kalan dosya her durumda (hata, iptal) silinir.

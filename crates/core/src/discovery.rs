@@ -112,10 +112,10 @@ pub(crate) async fn run(node: std::sync::Arc<crate::Node>) -> std::io::Result<()
                     // Zaten üyeyse hata verir; ağ değişince yeni arayüzlere katılır.
                     let _ = sock.join_multicast_v4(GROUP, *ip);
                 }
-                if !node.visible() { continue; }
+                if !node.visible() || !node.running() { continue; }
                 let msg = serde_json::to_vec(&Announce {
                     app: "pairsend1".into(),
-                    name: node.name().to_string(),
+                    name: node.name(),
                     port: node.port(),
                     fingerprint: node.fingerprint().to_string(),
                 }).unwrap_or_default();
