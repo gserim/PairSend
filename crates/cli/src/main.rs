@@ -49,7 +49,7 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|_| "PairSend CLI".into());
     let (node, mut events) = Node::start(Config {
         config_dir: env("PAIRSEND_DATA", home().join(".pairsend-cli")),
-        download_dir: env("PAIRSEND_DOWNLOADS", home().join("Downloads").join("PairSend")),
+        download_dir: env("PAIRSEND_DOWNLOADS", home().join("Downloads")),
         name,
         port: if cmd == "receive" { 53531 } else { 0 },
         discovery: true,
@@ -123,6 +123,7 @@ async fn main() -> Result<()> {
                 let ok = ask(&mut lines, &format!("\"{from}\" is sending {} file(s), {total} bytes. Accept?", files.len())).await;
                 let _ = reply.send(ok);
             }
+            Event::Saved { path, .. } => println!("\nSaved: {}", path.display()),
             Event::Progress { done, total, .. } => eprint!("\r{}%   ", done * 100 / total.max(1)),
             Event::Finished { files, error, .. } => {
                 match &error {
