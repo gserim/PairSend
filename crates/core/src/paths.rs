@@ -25,7 +25,7 @@ fn component(c: &str) -> Result<String> {
     if c.is_empty() || c == "." || c == ".." || c.contains('\\') || c.contains('\0') {
         bail!("unsafe file path: {c:?}");
     }
-    let mut s: String = c
+    let s: String = c
         .chars()
         .map(|ch| {
             // Yön değiştirme karakterleri (U+202E vb.) ".exe" gibi uzantıları gizleyebilir.
@@ -33,6 +33,8 @@ fn component(c: &str) -> Result<String> {
             if ch.is_control() || bidi || "<>:\"|?*".contains(ch) { '_' } else { ch }
         })
         .collect();
+    // Shortened first: cutting a long name can leave a dot or space at the end.
+    let mut s = shorten(s);
     // Windows sondaki nokta ve boşlukları sessizce siler.
     while s.ends_with('.') || s.ends_with(' ') {
         s.pop();
@@ -48,7 +50,7 @@ fn component(c: &str) -> Result<String> {
     if reserved {
         s.insert(0, '_');
     }
-    Ok(shorten(s))
+    Ok(s)
 }
 
 fn shorten(s: String) -> String {
@@ -106,14 +108,18 @@ pub fn is_program(path: &str) -> bool {
         "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "msp", "com", "scr", "pif", "cpl", "dll", "sys",
         "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "ws", "hta", "lnk", "url", "scf",
         "reg", "inf", "msc", "gadget", "chm", "library-ms", "settingcontent-ms", "application", "appref-ms",
-        "diagcab", "iso", "img", "vhd", "vhdx", "docm", "dotm", "xlsm", "xltm", "xlam", "pptm",
+        "diagcab", "xll", "xla", "appinstaller", "search-ms", "searchconnector-ms", "wsb", "iso", "img", "vhd", "vhdx", "docm", "dotm", "xlsm", "xltm", "xlam", "pptm",
         "jar", "apk", "apks", "apkm", "aab", "xapk",
         "sh", "bash", "zsh", "run", "desktop", "appimage", "deb", "rpm", "flatpakref", "snap", "py", "pyw", "pl", "rb",
         "command", "terminal", "dmg", "pkg", "app", "scpt", "workflow", "webloc", "inetloc",
         "html", "htm", "xhtml", "mht", "mhtml", "svg",
     ];
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.rsplit_once('.').is_some_and(|(_, ext)| RUNS.contains(&ext.to_ascii_lowercase().as_str()))
+    let extension = |part: &str| part.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or(path);
+    extension(name).is_some_and(|e| RUNS.contains(&e.as_str()))
+        // Everything inside a macOS application bundle belongs to a program.
+        || parts.any(|folder| extension(folder).as_deref() == Some("app"))
 }
 
 fn numbered(name: &str, n: u32) -> String {

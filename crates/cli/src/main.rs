@@ -6,7 +6,7 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
 const HELP: &str = "Usage:
-  pairsend receive                    wait for files; new devices may pair for 10 minutes
+  pairsend receive                    wait for files; new devices may pair for 3 minutes
   pairsend devices                    list devices on the network
   pairsend pair <name | ip:port>      pair with a device
   pairsend send <name> <file...>      send to a paired device";
@@ -109,7 +109,7 @@ async fn main() -> Result<()> {
             node.start_send(peer.fingerprint, peer.addrs, collect_items(&files)?);
         }
         _ => {
-            node.allow_pairing(Duration::from_secs(600));
+            node.allow_pairing(Duration::from_secs(180));
             println!("Waiting as \"{}\" (port {}). Saving to: {}", node.name(), node.port(), node.download_dir().display());
         }
     }
@@ -138,7 +138,9 @@ async fn main() -> Result<()> {
             }
             Event::Offer { from, files, reply, .. } => {
                 let total: u64 = files.iter().map(|f| f.size).sum();
-                for f in files.iter().take(20) {
+                let mut listed: Vec<_> = files.iter().collect();
+                listed.sort_by_key(|f| !pairsend_core::paths::is_program(&f.path));
+                for f in listed.iter().take(20) {
                     println!("  {} ({} bytes)", f.path, f.size);
                 }
                 if files.iter().any(|f| pairsend_core::paths::is_program(&f.path)) {

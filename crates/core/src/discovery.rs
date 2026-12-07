@@ -15,7 +15,8 @@ pub const PORT: u16 = 53530;
 const GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 53, 53);
 const TTL: Duration = Duration::from_secs(10);
 const MAX_PEERS: usize = 128;
-const MAX_ADDRS: usize = 8;
+const MAX_ADDRS: usize = 16;
+const MAX_PORTS_PER_IP: usize = 2;
 
 #[derive(Serialize, Deserialize)]
 struct Announce {
@@ -34,8 +35,17 @@ pub struct Peer {
 }
 
 struct Entry {
-    name: String,
-    addrs: HashMap<SocketAddr, Instant>,
+    /// When each address last announced itself, and under which name.
+    addrs: HashMap<SocketAddr, (Instant, String)>,
+}
+
+impl Entry {
+    /// The most recently announced name. An announcement without one does not hide
+    /// the name another address gives.
+    fn name(&self) -> String {
+        let named = self.addrs.values().filter(|(_, name)| !name.is_empty());
+        named.max_by_key(|(t, _)| *t).map(|(_, name)| name.clone()).unwrap_or_default()
+    }
 }
 
 #[derive(Default)]
@@ -49,15 +59,24 @@ impl Peers {
         if !map.contains_key(&fp) && map.len() >= MAX_PEERS && !trusted {
             return;
         }
-        let e = map.entry(fp).or_insert_with(|| Entry { name: name.clone(), addrs: HashMap::new() });
-        e.name = name;
-        // Forged announcements must not be able to keep the real address out.
-        if !e.addrs.contains_key(&addr) && e.addrs.len() >= MAX_ADDRS {
-            if let Some(oldest) = e.addrs.iter().min_by_key(|(_, t)| **t).map(|(a, _)| *a) {
-                e.addrs.remove(&oldest);
+        let e = map.entry(fp).or_insert_with(|| Entry { addrs: HashMap::new() });
+        // One machine can only ever push out its own addresses, not the real device's.
+        if !e.addrs.contains_key(&addr) {
+            let same_ip = e.addrs.keys().filter(|a| a.ip() == addr.ip()).count();
+            let own_only = same_ip >= MAX_PORTS_PER_IP;
+            if own_only || e.addrs.len() >= MAX_ADDRS {
+                let oldest = e
+                    .addrs
+                    .iter()
+                    .filter(|(a, _)| !own_only || a.ip() == addr.ip())
+                    .min_by_key(|(_, (t, _))| *t)
+                    .map(|(a, _)| *a);
+                if let Some(oldest) = oldest {
+                    e.addrs.remove(&oldest);
+                }
             }
         }
-        e.addrs.insert(addr, Instant::now());
+        e.addrs.insert(addr, (Instant::now(), name));
     }
 
     pub fn list(&self) -> Vec<Peer> {
@@ -67,7 +86,7 @@ impl Peers {
             .iter()
             .map(|(fp, e)| Peer {
                 fingerprint: fp.clone(),
-                name: e.name.clone(),
+                name: e.name(),
                 addrs: e.addrs.keys().copied().collect(),
             })
             .collect();
@@ -78,7 +97,7 @@ impl Peers {
 
 fn prune(map: &mut HashMap<String, Entry>) {
     map.retain(|_, e| {
-        e.addrs.retain(|_, t| t.elapsed() < TTL);
+        e.addrs.retain(|_, (t, _)| t.elapsed() < TTL);
         !e.addrs.is_empty()
     });
 }
@@ -117,7 +136,8 @@ pub(crate) async fn run(node: std::sync::Arc<crate::Node>) -> std::io::Result<()
                     // Zaten üyeyse hata verir; ağ değişince yeni arayüzlere katılır.
                     let _ = sock.join_multicast_v4(GROUP, *ip);
                 }
-                if !node.visible() || !node.running() { continue; }
+                // Opening pairing is an explicit wish to be found, even when hidden.
+                if !node.running() || (!node.visible() && node.pairing_seconds() == 0) { continue; }
                 let msg = serde_json::to_vec(&Announce {
                     app: "pairsend1".into(),
                     // Strangers on the network see no name unless pairing is open.
@@ -181,5 +201,24 @@ fn private(ip: IpAddr) -> bool {
             Some(m) => private(IpAddr::V4(m)),
             None => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_machine_cannot_push_out_the_real_address_or_hide_the_name() {
+        let peers = Peers::default();
+        let real: SocketAddr = "192.168.1.5:53530".parse().unwrap();
+        peers.seen("fp".into(), "Phone".into(), real, false);
+        for port in 1000..1100 {
+            peers.seen("fp".into(), String::new(), SocketAddr::new("192.168.1.66".parse().unwrap(), port), false);
+        }
+        let list = peers.list();
+        assert_eq!(list[0].name, "Phone");
+        assert!(list[0].addrs.contains(&real));
+        assert_eq!(list[0].addrs.len(), 1 + MAX_PORTS_PER_IP);
     }
 }

@@ -15,6 +15,8 @@ pub struct Settings {
     /// "system", "en" or "tr".
     pub language: String,
     pub animations: bool,
+    /// Announce this device on the network.
+    pub visible: bool,
     pub always_on_top: bool,
     pub close_to_tray: bool,
     /// Accept files from every paired device without asking. Off: always ask.
@@ -37,6 +39,7 @@ impl Default for Settings {
             color: "teal".into(),
             language: "system".into(),
             animations: true,
+            visible: true,
             always_on_top: false,
             close_to_tray: false,
             quick_save: false,

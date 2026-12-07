@@ -25,4 +25,5 @@ Identity = SHA-256(certificate). Message = 4-byte big-endian length + JSON.
 raw bytes → `FileEnd{sha256}` → `FileAck`.
 
 Limits: 10,000 files per transfer, folder depth 32, one unanswered offer per device,
-6 unfinished connections per address (64 in all).
+6 unfinished connections per address (64 in all). A failed pairing pauses that address for
+10 s; 20 failures close pairing. Three refused offers within a minute pause that device.

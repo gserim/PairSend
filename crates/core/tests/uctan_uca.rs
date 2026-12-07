@@ -524,3 +524,40 @@ fn eslesme_kodu_secenekleri_gercek_kodu_icerir() {
         assert!(choices.iter().all(|c| c.len() == 7));
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn art_arda_basarisiz_denemeler_eslestirmeyi_kapatir_ama_baskasini_hemen_engellemez() {
+    let b = Dev::new("B").await;
+    // Ask and hang up: nothing reaches the screen, and this address has to wait.
+    let dir = tempfile::tempdir().unwrap();
+    let id = Identity::load_or_create(dir.path()).unwrap();
+    let tcp = TcpStream::connect(b.addr()[0]).await.unwrap();
+    let name = rustls::pki_types::ServerName::try_from("pairsend").unwrap();
+    let mut s = tokio_rustls::TlsConnector::from(tls::client_config(&id, None).unwrap()).connect(name, tcp).await.unwrap();
+    wire::write(&mut s, &Msg::Hello { version: wire::VERSION, name: "x".into(), intent: Intent::Pair }).await.unwrap();
+    s.shutdown().await.unwrap();
+    drop(s);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let a = Dev::new("A").await;
+    let err = a.node.pair(&b.addr(), None).await.unwrap_err();
+    assert!(err.to_string().contains("try again"), "{err}");
+    assert!(b.node.pairing_seconds() > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn art_arda_reddedilen_cihaz_bir_sure_soru_sorduramaz() {
+    let mut b = Dev::new("B").await;
+    let (_s, dir) = raw(&b, vec![meta("a.bin", 1)]).await;
+    for round in 0..3 {
+        let mut s = if round == 0 { None } else { Some(again(&b, dir.path(), vec![meta("a.bin", 1)]).await) };
+        b.offer(false).await;
+        assert!(b.finished().await.is_some());
+        if let Some(s) = s.as_mut() {
+            assert!(matches!(wire::read(s, wire::SMALL).await.unwrap(), Msg::Reject { .. }));
+        }
+    }
+    let mut fourth = again(&b, dir.path(), vec![meta("a.bin", 1)]).await;
+    let Msg::Reject { reason } = wire::read(&mut fourth, wire::SMALL).await.unwrap() else { panic!() };
+    assert!(reason.contains("try again"), "{reason}");
+    assert!(b.rx.try_recv().is_err());
+}

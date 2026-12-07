@@ -128,7 +128,8 @@ fn content_item(handle: &AppHandle, source: &FilePath, name: &str) -> Result<Sen
     if !md.is_file() {
         let dir = handle.path().app_cache_dir().map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&dir).map_err(fail)?;
-        let temp = dir.join("outgoing.tmp");
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let temp = dir.join(format!("outgoing-{}.tmp", NEXT.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_file(&temp);
         std::io::copy(&mut file, &mut File::create(&temp).map_err(fail)?).map_err(fail)?;
         file = File::open(&temp).map_err(fail)?;
@@ -558,8 +559,12 @@ fn cancel(app: State<App>, id: u64) {
 }
 
 #[tauri::command]
-fn set_visible(app: State<App>, visible: bool) {
-    app.node.set_visible(visible)
+fn set_visible(app: State<App>, visible: bool) -> Result<(), String> {
+    app.node.set_visible(visible);
+    app.edit(|s| {
+        s.visible = visible;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -647,6 +652,7 @@ pub fn run() {
                 port: settings.port,
                 discovery: true,
             }))?;
+            node.set_visible(settings.visible);
             let manual = std::fs::read(&manual_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             tauri_app.manage(App {
                 node,

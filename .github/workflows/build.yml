@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 # Third-party actions are pinned to a commit, so that a changed tag cannot slip other
-# code into the builds. Dependabot proposes the updates.
+# code into the builds. Update the commit and the version note together.
 jobs:
   # Fails when a library we ship has a known vulnerability.
   audit:
@@ -100,6 +100,8 @@ jobs:
           npx tauri android init --ci --skip-targets-install
           cp android/MainActivity.kt src-tauri/gen/android/app/src/main/java/io/github/gserim/pairsend/
           cp android/AndroidManifest.xml src-tauri/gen/android/app/src/main/
+          mkdir -p src-tauri/gen/android/app/src/main/res/xml
+          cp android/data_extraction_rules.xml src-tauri/gen/android/app/src/main/res/xml/
           npx tauri icon src-tauri/icons/icon.png
           npx tauri android build --apk --target aarch64 armv7 -- --locked
       - name: Sign the APK
@@ -137,7 +139,7 @@ jobs:
   # For tags such as v0.1.0, or "Run workflow" with the release box ticked.
   release:
     needs: [audit, desktop, android]
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.release
+    if: startsWith(github.ref, 'refs/tags/v') || (inputs.release && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -170,6 +172,10 @@ jobs:
           else
             tag="v$(jq -r .version app/src-tauri/tauri.conf.json)"
           fi
-          gh release view "$tag" -R "$REPO" > /dev/null 2>&1 ||
-            gh release create "$tag" -R "$REPO" --target "$GITHUB_SHA" --title "PairSend $tag" --notes-file .github/release-notes.md
-          gh release upload "$tag" dist/* SHA256SUMS.txt -R "$REPO" --clobber
+          # Published files are never replaced: a changed build needs a new version.
+          if gh release view "$tag" -R "$REPO" > /dev/null 2>&1; then
+            echo "::error::Release $tag already exists. Raise the version number."
+            exit 1
+          fi
+          gh release create "$tag" dist/* SHA256SUMS.txt -R "$REPO" --target "$GITHUB_SHA" \
+            --title "PairSend $tag" --notes-file .github/release-notes.md

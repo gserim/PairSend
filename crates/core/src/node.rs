@@ -36,6 +36,12 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(60);
 const HUMAN: Duration = Duration::from_secs(120);
 const COOLDOWN: Duration = Duration::from_secs(10);
+/// Failed pairing attempts one opening survives. It bounds how often somebody in the
+/// middle can try for a code that matches by chance.
+const MAX_PAIR_FAILURES: u32 = 20;
+/// This many refused or withdrawn requests within `OFFER_MEMORY` pause a device.
+const MAX_REFUSED_OFFERS: usize = 3;
+const OFFER_MEMORY: Duration = Duration::from_secs(60);
 /// Connections that have not got as far as an accepted transfer.
 const MAX_CONNECTIONS: usize = 64;
 const MAX_PER_ADDRESS: usize = 6;
@@ -80,13 +86,33 @@ pub struct Node {
     visible: AtomicBool,
     next_id: AtomicU64,
     pairing: AtomicBool,
-    /// New devices may ask to pair only until this moment.
-    pairing_until: Mutex<Option<Instant>>,
+    /// Whether new devices may ask to pair, and who has to wait.
+    gate: Mutex<Gate>,
     /// Devices with a request waiting for an answer: one each.
     offering: Mutex<HashSet<String>>,
-    /// Başarısız bir gelen eşleştirmeden sonra kısa süre yenisi kabul edilmez.
-    pair_cooldown: Mutex<Option<Instant>>,
+    /// Recently refused or withdrawn requests per device.
+    refused: Mutex<HashMap<String, Vec<Instant>>>,
     transfers: Mutex<HashMap<u64, Transfer>>,
+}
+
+#[derive(Default)]
+struct Gate {
+    until: Option<Instant>,
+    failures: u32,
+    /// Addresses whose last attempt failed: only they have to wait, so that one
+    /// machine cannot keep everybody else from pairing.
+    paused: HashMap<IpAddr, Instant>,
+}
+
+impl Gate {
+    fn failed(&mut self, from: IpAddr) {
+        self.paused.retain(|_, t| t.elapsed() < COOLDOWN);
+        self.paused.insert(from, Instant::now());
+        self.failures += 1;
+        if self.failures >= MAX_PAIR_FAILURES {
+            self.until = None;
+        }
+    }
 }
 
 struct Transfer {
@@ -136,9 +162,9 @@ impl Node {
             visible: AtomicBool::new(true),
             next_id: AtomicU64::new(1),
             pairing: AtomicBool::new(false),
-            pairing_until: Mutex::default(),
+            gate: Mutex::default(),
             offering: Mutex::default(),
-            pair_cooldown: Mutex::default(),
+            refused: Mutex::default(),
             transfers: Mutex::default(),
         });
         node.start_server(cfg.port).await?;
@@ -203,14 +229,16 @@ impl Node {
     /// Lets new devices ask to pair for a while. Outside that time their requests are
     /// refused and the device's name is not announced on the network.
     pub fn allow_pairing(&self, time: Duration) {
-        *self.pairing_until.lock().unwrap() = Instant::now().checked_add(time);
+        let mut gate = self.gate.lock().unwrap();
+        gate.until = Instant::now().checked_add(time);
+        gate.failures = 0;
     }
     pub fn close_pairing(&self) {
-        *self.pairing_until.lock().unwrap() = None;
+        self.gate.lock().unwrap().until = None;
     }
     /// Seconds left; 0 while closed.
     pub fn pairing_seconds(&self) -> u64 {
-        let until = *self.pairing_until.lock().unwrap();
+        let until = self.gate.lock().unwrap().until;
         let left = until.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
         left.as_secs() + u64::from(left.subsec_nanos() > 0)
     }
@@ -455,7 +483,7 @@ impl Node {
 
     // ───────────── Alma ─────────────
 
-    async fn handle(self: Arc<Self>, tcp: TcpStream, acceptor: TlsAcceptor) -> Result<()> {
+    async fn handle(self: Arc<Self>, tcp: TcpStream, from: IpAddr, acceptor: TlsAcceptor) -> Result<()> {
         let mut stream = timeout(HANDSHAKE, acceptor.accept(tcp)).await??;
         let (peer_fp, exporter) = session(stream.get_ref().1)?;
         let (name, intent) = match timeout(HANDSHAKE, wire::read(&mut stream, wire::SMALL)).await?? {
@@ -467,7 +495,7 @@ impl Node {
                 if self.pairing_seconds() == 0 {
                     return reject(&mut stream, "pairing is closed on that device").await;
                 }
-                if self.pair_cooldown.lock().unwrap().is_some_and(|t| t.elapsed() < COOLDOWN) {
+                if self.gate.lock().unwrap().paused.get(&from).is_some_and(|t| t.elapsed() < COOLDOWN) {
                     return reject(&mut stream, "try again in a moment").await;
                 }
                 // Aynı anda tek eşleştirme penceresi: istek yağmuruna karşı.
@@ -477,13 +505,13 @@ impl Node {
                 let _busy = Flag(&self.pairing);
                 let result = self.answer_pair(stream, peer_fp, name, exporter).await;
                 if result.is_err() {
-                    *self.pair_cooldown.lock().unwrap() = Some(Instant::now());
+                    self.gate.lock().unwrap().failed(from);
                 }
                 result
             }
             Intent::Send => {
                 let Some(peer) = self.trust.name_of(&peer_fp) else {
-                    return reject(&mut stream, "not paired with this device").await;
+                    return reject(&mut stream, "not paired there; unpair, pair again").await;
                 };
                 wire::write(&mut stream, &Msg::Ready).await?;
                 self.receive(stream, peer, peer_fp).await
@@ -499,6 +527,19 @@ impl Node {
             Msg::Offer { files } => files,
             _ => bail!("unexpected message"),
         };
+        // Unpaired since the connection was opened: not even a question.
+        if self.trust.name_of(&fingerprint).is_none() {
+            return reject(&mut stream, "not paired there; unpair, pair again").await;
+        }
+        let recent = {
+            let mut refused = self.refused.lock().unwrap();
+            let times = refused.entry(fingerprint.clone()).or_default();
+            times.retain(|t| t.elapsed() < OFFER_MEMORY);
+            times.len()
+        };
+        if recent >= MAX_REFUSED_OFFERS {
+            return reject(&mut stream, "try again in a moment").await;
+        }
         if files.is_empty() || files.len() > MAX_FILES {
             return reject(&mut stream, "invalid file count").await;
         }
@@ -526,12 +567,14 @@ impl Node {
             a = timeout(HUMAN, answer) => matches!(a, Ok(Ok(true))),
             // Onaydan önce gönderen susmalı; veri ya da kapanma = vazgeçti.
             _ = stream.read_u8() => {
+                self.remember_refusal(&fingerprint);
                 self.emit(Event::Finished { id, peer, incoming: true, files: 0, error: Some("sender cancelled".into()) });
                 return Ok(());
             }
         };
         // Unpaired while the question was open: nothing is accepted any more.
         if !accepted || self.trust.name_of(&fingerprint).is_none() {
+            self.remember_refusal(&fingerprint);
             self.emit(Event::Finished { id, peer, incoming: true, files: 0, error: Some("declined".into()) });
             return reject(&mut stream, "the receiver declined").await;
         }
@@ -540,12 +583,21 @@ impl Node {
         let node = self.clone();
         let p = peer.clone();
         let mut transfers = self.transfers.lock().unwrap();
+        // Checked again under the lock: `unpair` removes the trust first and then
+        // looks here, so nothing can slip between the two.
+        if self.trust.name_of(&fingerprint).is_none() {
+            return Ok(());
+        }
         let task = tokio::spawn(async move {
             let result = node.save(id, &p, stream, files, safe, total).await;
             node.finish(id, p, true, count, result);
         });
         transfers.insert(id, Transfer { handle: task.abort_handle(), peer, fingerprint, incoming: true });
         Ok(())
+    }
+
+    fn remember_refusal(&self, fingerprint: &str) {
+        self.refused.lock().unwrap().entry(fingerprint.to_string()).or_default().push(Instant::now());
     }
 
     async fn save<S: AsyncRead + AsyncWrite + Unpin>(
@@ -646,7 +698,7 @@ async fn accept_loop(node: Arc<Node>, listener: TcpListener, acceptor: TlsAccept
         let (node, acceptor) = (node.clone(), acceptor.clone());
         connections.spawn(async move {
             let _slot = slot;
-            if let Err(e) = node.handle(tcp, acceptor).await {
+            if let Err(e) = node.handle(tcp, from.ip(), acceptor).await {
                 eprintln!("{from}: {e:#}");
             }
         });

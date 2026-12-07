@@ -29,7 +29,12 @@ fn kacis_girisimleri_reddedilir() {
 
 #[test]
 fn calistirilabilir_dosyalar_taninir() {
-    for name in ["a.exe", "klasor/b.APK", "c.pdf.scr", "d.sh", "e.html", "f.docm", "g.dll"] {
+    // A long name must not end up with a hidden space after ".exe".
+    let long = format!("{}.exe {}", "a".repeat(195), "b".repeat(40));
+    let safe = pairsend_core::paths::sanitize(&long).unwrap();
+    assert!(safe[0].ends_with(".exe"), "{:?}", safe[0]);
+    assert!(pairsend_core::paths::is_program(&safe[0]));
+    for name in ["Oyun.app/Contents/MacOS/oyun", "x.xll", "x.appinstaller", "a.exe", "klasor/b.APK", "c.pdf.scr", "d.sh", "e.html", "f.docm", "g.dll"] {
         assert!(pairsend_core::paths::is_program(name), "{name}");
     }
     for name in ["a.jpg", "a.pdf", "exe", "a.exe/not.txt", "film.mp4", "a.zip"] {
