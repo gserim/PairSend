@@ -7,7 +7,7 @@
 | Ağı dinlemek | Yalnızca TLS 1.3; şifresiz mod yok |
 | Başka cihaz kılığına girmek | Eşleşilen sertifikanın parmak izi sabitlenir |
 | Eşleşme sırasında araya girmek | İki ekranda karşılaştırılan kod; taahhütlü nonce değişimi |
-| Tanımadığınız cihazın dosya göndermesi | Reddedilir; eşleşmiş cihazda bile her aktarım onay ister |
+| Tanımadığınız cihazın dosya göndermesi | Reddedilir; hızlı kaydet'i açmadıkça (varsayılan: kapalı) eşleşmiş cihazda bile her aktarım onay ister |
 | Klasör dışına dosya yazmak | Ad denetimi, sembolik bağ reddi |
 | Dosyanın bozulması | Her dosya için SHA-256; uyuşmazsa kaydedilmez |
 | Kötü dosya adıyla arayüzde kod çalıştırmak | Yalnızca `textContent`, katı CSP |
