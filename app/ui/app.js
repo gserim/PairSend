@@ -41,6 +41,10 @@ async function refresh() {
   last = snapshot;
 
   $("name").textContent = s.name;
+  // Phones have no folder picker, drag and drop, or "open folder".
+  $("addFolder").hidden = $("openFolder").hidden = s.mobile;
+  $("savedTo").hidden = !s.mobile;
+  $("drop").textContent = t(s.mobile ? "dropPhone" : "drop");
   $("fp").textContent = s.fingerprint.slice(0, 16);
   $("visible").checked = s.visible;
   $("myaddr").textContent = s.ips.map((ip) => (s.port === 53530 ? ip : `${ip}:${s.port}`)).join(", ") || t("noNetwork");
