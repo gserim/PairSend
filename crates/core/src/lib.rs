@@ -1,5 +1,5 @@
 //! PairSend çekirdeği: yerel ağda eşleştirilmiş cihazlar arasında güvenli dosya aktarımı.
-//! Protokol açıklaması: docs/PROTOKOL.md
+//! Protokol açıklaması: docs/PROTOCOL.md
 
 pub mod discovery;
 pub mod identity;
